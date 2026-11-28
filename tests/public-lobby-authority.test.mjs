@@ -21,6 +21,7 @@ function lobby() {
       return {revision:row.revision,applied:true};
     },
     canPlay:async () => {},
+    activeHand:async () => null,
     chips:{
       async start(spec) {
         assert.equal(row.state.offer.status,'starting');
@@ -49,15 +50,15 @@ test('public lobby handles concurrent joins, seating, authority, transfers and s
   assert.equal(host.roomId,visitor.roomId);
   assert.notEqual(host.isHost,visitor.isHost);
   const first = host.isHost ? founder : guest, second = host.isHost ? guest : founder;
+  assert.deepEqual([host.view.seat,visitor.view.seat].sort(),[0,1]);
   await l.call(observer,'join');
   await assert.rejects(l.call(observer,'seat',{target:1,revision:0}),{status:401});
   await assert.rejects(l.call(second,'settings',{key:'pace',value:'fast'}),{status:403});
   const before = await l.call(first,'poll');
-  await l.call(first,'seat',{target:1,revision:before.view.revision});
-  const seated = await l.call(second,'reserve',{wanted:true});
-  const swapped = await l.call(second,'swap',{target:1,revision:seated.view.revision});
+  const moved = await l.call(first,'seat',{target:2,revision:before.view.revision});
+  const swapped = await l.call(second,'swap',{target:2,revision:moved.view.revision});
   const done = await l.call(first,'swap-answer',{accepted:true,revision:swapped.view.revision});
-  assert.equal(done.view.players[1].name,second.name);
+  assert.equal(done.view.players[2].name,second.name);
   await l.call(first,'leave');
   assert.equal((await l.call(second,'poll')).isHost,true);
   assert.equal(l.row.state.controlTerm,2);
@@ -72,6 +73,43 @@ test('public lobby handles concurrent joins, seating, authority, transfers and s
   assert.equal(l.row.state,null);
   assert.notEqual((await l.call(founder,'join')).roomId,oldRoom);
   await assert.rejects(l.call(second,'poll',{roomId:oldRoom}),{code:'LOBBY_ROOM_CHANGED'});
+});
+
+test('automatic seats respect wallet eligibility, intentional watching and reconnects',async () => {
+  const l = lobby();
+  l.api.canPlay = async () => {throw Object.assign(new Error('칩 부족'),{status:403});};
+  assert.equal((await l.call(founder,'join')).view.spectator,true);
+  await assert.rejects(l.call(founder,'reserve',{wanted:true}),{status:403});
+  let checks = 0;
+  l.api.canPlay = async () => {checks++;};
+  const seated = await l.call(guest,'join');
+  assert.equal(seated.view.seat,0);
+  assert.equal((await l.call(guest,'join')).view.seat,0);
+  const secondTab = {...guest,credential:'d'.repeat(64)};
+  assert.equal((await l.call(secondTab,'join')).view.spectator,true);
+  await assert.rejects(l.call(secondTab,'reserve',{wanted:true}),{status:409});
+  assert.equal((await l.call(observer,'join')).view.spectator,true);
+  await l.call(guest,'watch');
+  assert.equal((await l.call(guest,'join')).view.spectator,true);
+  await l.call(guest,'leave');
+  assert.equal((await l.call(guest,'join',{watchOnly:true})).view.spectator,true);
+  assert.equal(checks,1);
+});
+
+test('concurrent arrivals share the last available chair and leave the reservation queue opt-in',async () => {
+  const l = lobby();
+  const entrants = Array.from({length:6},(_,i) => ({name:`참가자${i+1}`,
+    credential:(i+1).toString(16).padStart(64,'0'),id:crypto.randomUUID()}));
+  for (const user of entrants.slice(0,4)) await l.call(user,'join');
+  const arrivals = entrants.slice(4);
+  const replies = await Promise.all(arrivals.map(user => l.call(user,'join')));
+  assert.deepEqual(replies.map(r => r.view.seat).sort(),[-1,4]);
+  const waiting = replies.findIndex(r => r.view.spectator);
+  assert.equal(replies[waiting].view.reservation,null);
+  await l.call(arrivals[waiting],'reserve',{wanted:true});
+  await l.call(entrants[1],'leave');
+  assert.equal((await l.call(arrivals[waiting],'poll')).view.seat,1);
+  assert.equal((await l.call(entrants[1],'join')).view.spectator,true);
 });
 
 test('chat is archived once and delivered only for the current visit',async () => {
@@ -98,7 +136,6 @@ test('a legacy public table finishes its signed offer with the fixed clock and d
   const l = lobby();
   const joined = await l.call(founder,'join',{preferences:{autoPlay:false}});
   assert.equal(joined.view.autoPlay,true);
-  await l.call(founder,'reserve',{wanted:true});
   assert.equal((await l.call(founder,'settings',{key:'autoPlay',value:false})).view.autoPlay,true);
   const {offer} = await l.call(founder,'start');
   assert.equal(Object.hasOwn(offer,'autoPlay'),false);
@@ -136,9 +173,12 @@ test('deals start after durable participant consent and preserve ownership on de
   await l.call(founder,'join');
   await l.call(guest,'join');
   await l.call(observer,'join');
-  await l.call(founder,'reserve',{wanted:true});
-  await l.call(guest,'reserve',{wanted:true});
   const offered = await l.call(founder,'start');
+  const late = {...guest,id:crypto.randomUUID(),credential:'e'.repeat(64)};
+  const watching = await l.call(late,'join');
+  assert.equal(watching.view.spectator,true);
+  assert.equal(watching.view.reservation,null);
+  await l.call(late,'leave');
   await l.call(observer,'reserve',{wanted:false});
   const handId = offered.offer.handId;
   assert.equal((await l.call(observer,'poll')).offer,null);
@@ -157,6 +197,7 @@ test('deals start after durable participant consent and preserve ownership on de
   assert.equal((await l.call(guest,'poll')).isHost,true);
   const newcomer = await l.call(founder,'join');
   assert.equal(newcomer.view.spectator,true);
+  assert.equal(newcomer.view.reservation,null);
   assert.equal((await l.call(founder,'reserve',{wanted:true})).view.reservation.position,1);
   await l.call(guest,'watch');
   assert.deepEqual(l.leaves.at(-1),[handId,guest.id,false]);
@@ -170,7 +211,6 @@ test('deals start after durable participant consent and preserve ownership on de
 test('an unchanged chip revision skips a second hand read while active',async () => {
   const l = lobby();
   await l.call(founder,'join');
-  await l.call(founder,'reserve',{wanted:true});
   const offer = (await l.call(founder,'start')).offer;
   await l.call(founder,'ready',{accepted:true,handId:offer.handId});
   const savedRead = l.api.chips.read;
@@ -206,4 +246,34 @@ test('public lobby rejects invalid user tokens before service-role access',async
     headers:{Authorization:'Bearer expired'},body:JSON.stringify({slot:1,op:'join'})}));
   assert.equal(response.status,401);
   assert.deepEqual(urls,['https://test.invalid/auth/v1/user']);
+});
+
+test('an unsettled hand is checked with the visitor token before automatic seating only',async () => {
+  const l = lobby();
+  const activeHand = crypto.randomUUID();
+  const personal = [];
+  const handler = lobbyHandler({url:'https://test.invalid',publicKey:'publishable',serviceKey:'secret',
+    send:async (url,init) => {
+      const path = new URL(url).pathname;
+      if (path === '/auth/v1/user') return Response.json({id:founder.id,email_confirmed_at:'2026-11-29'});
+      if (path === '/rest/v1/rpc/mighty_lobby_read') return Response.json(await l.api.read());
+      if (path === '/rest/v1/rpc/mighty_lobby_commit') return Response.json(await l.api.commit(JSON.parse(init.body)));
+      personal.push([path,init.headers.apikey,init.headers.Authorization]);
+      if (path === '/rest/v1/rpc/chip_wallet') return Response.json({balance:100});
+      if (path === '/rest/v1/rpc/chips_active_hand') return Response.json(activeHand);
+      assert.fail(`unexpected RPC ${path}`);
+    }});
+  const call = async (op,fields = {}) => {
+    const response = await handler(new Request('https://test.invalid/functions/v1/public-lobby',{method:'POST',
+      headers:{Authorization:'Bearer visitor'},body:JSON.stringify({op,slot:2,credential:founder.credential,
+        name:founder.name,roomId:l.row.roomId,requestId:crypto.randomUUID(),...fields})}));
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const joined = await call('join');
+  assert.equal(joined.view.spectator,true);
+  assert.equal(joined.view.reservation,null);
+  assert.equal((await call('seat',{revision:joined.view.revision,target:3})).view.seat,3);
+  assert.deepEqual(personal,[['/rest/v1/rpc/chip_wallet','publishable','Bearer visitor'],
+    ['/rest/v1/rpc/chips_active_hand','publishable','Bearer visitor'],['/rest/v1/rpc/chip_wallet','publishable','Bearer visitor']]);
 });

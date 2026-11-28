@@ -1187,7 +1187,7 @@ async function reconnectSpectatorLobby() {
         throw new Error('지금은 대기실이 닫혀 있습니다.');
       }
       const name = accountClient.state.user?.nickname || nickname;
-      if (room.serverLobby === true) { await enterServerLobby(name,room,signal); return; }
+      if (room.serverLobby === true) { await enterServerLobby(name,room,signal,{watchOnly:true}); return; }
       await connectRoom('join', name, watched.code, signal,
         {publicRoom:true, slot:watched.slot, intent:'watch', signalRoute:room.signalRoute});
     });
@@ -1232,7 +1232,10 @@ function applyReservation(session, id, wanted, accountId, choice = null) {
       throw new Error('이 계정은 이미 착석했거나 자리를 예약했습니다.');
     }
   }
-  const changed = choice ? session.takeOpenSeat(id, choice.target, choice.revision) : session.setReservation(id, wanted);
+  let changed;
+  if (choice?.autoSeat === true) changed = session.takeAvailableSeat(id);
+  else if (choice) changed = session.takeOpenSeat(id, choice.target, choice.revision);
+  else changed = session.setReservation(id, wanted);
   if (!changed) return;
   if (wanted) {
     roomAccounts.set(id,accountId);
@@ -1668,7 +1671,7 @@ function followInheritedHand(session, handId, store) {
   trackChipHand(handId);
 }
 
-async function connectRoom(kind, name, code, signal, {roundLimit, publicRoom, intent, slot=null, recovery=null, signalRoute, onProgress, peerTimeout=10000}) {
+async function connectRoom(kind, name, code, signal, {roundLimit, publicRoom, intent, autoSeatAccount, slot=null, recovery=null, signalRoute, onProgress, peerTimeout=10000}) {
   const token = recovery ? generation : ++generation;
   memberKey ??= crypto.randomUUID()+crypto.randomUUID();
   const active = () => token === generation && !signal.aborted;
@@ -1678,7 +1681,8 @@ async function connectRoom(kind, name, code, signal, {roundLimit, publicRoom, in
     const preferences = roomPreferences();
     let session, committedDeal;
     const createSession = () => new HostSession(name, preferences.rules, undefined, roundLimit,
-      {publicRoom, hostSpectator:intent === 'watch', pace:preferences.pace, modelChoice:preferences.modelChoice});
+      {publicRoom, hostSpectator:intent === 'watch' && !(autoSeatAccount && autoSeatAccount === accountClient.state.user?.id),
+        pace:preferences.pace, modelChoice:preferences.modelChoice});
     let store;
     let reservedPublic = false, reservedPrivate = false;
     if (!recovery && slot) {
@@ -1690,7 +1694,7 @@ async function connectRoom(kind, name, code, signal, {roundLimit, publicRoom, in
       }
       signalRoute = claim.signalRoute;
       if (!claim.claimed) {
-        return connectRoom('join',name,code,signal,{roundLimit,publicRoom,intent,slot,signalRoute,onProgress});
+        return connectRoom('join',name,code,signal,{roundLimit,publicRoom,intent,autoSeatAccount,slot,signalRoute,onProgress});
       }
       reservedPublic = true;
     }
@@ -1925,6 +1929,13 @@ async function connectRoom(kind, name, code, signal, {roundLimit, publicRoom, in
     });
     if (!active()) { link.close(); return; }
     mode = 'guest';
+    if (autoSeatAccount && autoSeatAccount === accountClient.state.user?.id && snapshot?.supportsOpenSeatChoice &&
+        snapshot.spectator && !snapshot.game && !snapshot.reservation) {
+      const target = snapshot.players.indexOf(null);
+      // Older public hosts accept the observed seat and revision. Newer hosts
+      // can choose another open seat if two entrants saw the same roster.
+      if (target >= 0) link.send({type:'take-seat',autoSeat:true,target,revision:snapshot.revision,accountId:autoSeatAccount});
+    }
   }
   roomCode = link.code;
   watchOnlyRoom = null;
@@ -1979,7 +1990,7 @@ async function confirmPublicOffer(lobby, offer) {
   }
 }
 
-async function enterServerLobby(name, room, signal, initialRoomId) {
+async function enterServerLobby(name, room, signal, {initialRoomId,watchOnly = false} = {}) {
   await (accountClient.identityReady ?? accountClient.ready);
   signal.throwIfAborted();
   const account = accountClient.state.user?.id ?? null;
@@ -2047,7 +2058,7 @@ async function enterServerLobby(name, room, signal, initialRoomId) {
   lobby.account = account;
   try {
     if (initialRoomId) await lobby.send('poll',{},signal);
-    else await lobby.send('join',{name:accountClient.state.user?.nickname || name,preferences:roomPreferences()},signal);
+    else await lobby.send('join',{name:accountClient.state.user?.nickname || name,preferences:roomPreferences(),watchOnly},signal);
     lobby.schedule();
   } catch (error) {
     lobby.close();
@@ -2119,8 +2130,15 @@ async function enterPublicTable(name, code, signal, options, showStatus) {
     showStatus(empty ? '빈 테이블을 여는 중…' : failedRoom ? '대기실 연결을 다시 확인하는 중…' : '대기실에 연결 중…');
     try {
       const actorName = accountClient.state.user?.nickname || name;
+      const account = accountClient.state.user?.id;
+      let autoSeatAccount;
+      if (account && (empty || room.phase === 'waiting')) {
+        const [wallet,handId] = await Promise.all([accountClient.refreshWallet(),lookupActiveHand()]).catch(() => []);
+        if (wallet?.balance > 0 && handId === null && account === accountClient.state.user?.id) autoSeatAccount = account;
+        signal.throwIfAborted();
+      }
       return await connectRoom(empty ? 'create' : 'join', actorName, code, signal,
-        {...options,intent:'watch',signalRoute:room.signalRoute,onProgress:showStatus,peerTimeout:room.liveHandId ? 5500 : 10000});
+        {...options,intent:'watch',autoSeatAccount,signalRoute:room.signalRoute,onProgress:showStatus,peerTimeout:room.liveHandId ? 5500 : 10000});
     } catch (error) {
       if (!error.retryable || signal.aborted) throw error;
       failedRoom = room;
@@ -2310,7 +2328,7 @@ async function openInvitedTable(code) {
     // Reclaim only the membership saved by this tab. An expired room or a
     // finished AI-only game must not reopen an empty table on page reload.
     await connectPublicWithDeadline(controller,() =>
-      enterServerLobby(nickname,{slot,code},controller.signal,visit.roomId));
+      enterServerLobby(nickname,{slot,code},controller.signal,{initialRoomId:visit.roomId}));
   } catch (error) {
     if (error.status === 410) {
       try { sessionStorage.removeItem('mighty-public-visit'); } catch {}

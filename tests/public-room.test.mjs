@@ -79,6 +79,24 @@ test('public observers claim the numbered seat they saw without replacing an occ
   assert.deepEqual(room.viewFor('two').reservation, {position:1,seat:null});
 });
 
+test('automatic admission assigns open seats in order and never queues a spectator or replaces a dealt player', () => {
+  const room = table();
+  for (const id of ['first','second','third','fourth','extra']) room.addGuest(id,id,'watch');
+  assert.equal(room.takeAvailableSeat('first'),true);
+  assert.equal(room.takeAvailableSeat('second'),true);
+  assert.deepEqual(room.publicSummary().seats,['방장','first','second',null,null]);
+  assert.equal(room.takeAvailableSeat('first'),false);
+  room.takeAvailableSeat('third');
+  room.takeAvailableSeat('fourth');
+  assert.equal(room.takeAvailableSeat('extra'),false);
+  assert.equal(room.viewFor('extra').reservation,null);
+  room.start();
+  room.removeGuest('first');
+  assert.equal(room.takeAvailableSeat('extra'),false);
+  assert.equal(room.viewFor('extra').game.seat,-1);
+  assert.equal(room.publicSummary().reservationCount,0);
+});
+
 test('a returning spectator keeps their standings when selecting a different seat', () => {
   const room = table(10);
   room.addGuest('friend','친구','watch');

@@ -237,6 +237,12 @@ export class HostSession {
     return true;
   }
 
+  takeAvailableSeat(id) {
+    if (!this.publicRoom || this.round || !this.#observers.has(id) || this.hasSeatOrReservation(id)) return false;
+    const seat = this.players.indexOf(null);
+    return seat >= 0 && this.takeOpenSeat(id, seat, this.revision);
+  }
+
   // Seat assignments are stable once shown on the result screen. The current
   // hand and its settlement still belong to the players who were dealt in.
   #updateReservations() {

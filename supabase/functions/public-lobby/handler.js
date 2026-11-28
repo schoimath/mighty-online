@@ -23,6 +23,7 @@ function repository(url,publicKey,serviceKey,bearer,send) {
   }
   return {read:slot => rpc('mighty_lobby_read',{p_slot:slot}),commit:args => rpc('mighty_lobby_commit',args),
     chips:lobbyChips(url,publicKey,serviceKey,send),
+    activeHand:() => rpc('chips_active_hand',{},true),
     async canPlay() {
       const wallet = await rpc('chip_wallet',{},true);
       if (!(wallet?.balance > 0)) throw fail('칩이 있는 계정으로 참가할 수 있습니다. 관전은 계속할 수 있습니다.',403);

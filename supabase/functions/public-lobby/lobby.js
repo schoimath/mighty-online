@@ -79,6 +79,28 @@ function join(state,session,actor,accountId,name,now) {
   return session;
 }
 
+function requirePlayAccount(state,session,actor) {
+  const accountId = state.members[actor].accountId;
+  check(accountId,'이메일 인증 후 로그인해 주세요.',401);
+  for (const [other,entry] of Object.entries(state.members)) {
+    check(other === actor || entry.accountId !== accountId || !session.hasSeatOrReservation(sessionId(state,other)),
+      '같은 계정이 이미 이 테이블에서 참가하고 있습니다.',409);
+  }
+}
+
+async function seatOnEntry(state,session,actor,api) {
+  if (session.round || state.offer || !session.players.includes(null)) return;
+  try {
+    requirePlayAccount(state,session,actor);
+    const [,activeHand] = await Promise.all([api.canPlay(),api.activeHand()]);
+    if (activeHand) return;
+  } catch {
+    // Watching is still available when the account cannot be cleared to play.
+    return;
+  }
+  session.takeAvailableSeat(sessionId(state,actor));
+}
+
 function cancelOffer(state) {
   if (!state.offer) return;
   check(state.offer.status !== 'starting','판이 시작되고 있습니다. 잠시 후 다시 시도해 주세요.',409);
@@ -143,11 +165,7 @@ async function act(state,session,actor,input,api,now) {
   const hostOnly = ['settings','start','next','lobby'].includes(op);
   if (hostOnly) check(state.host === actor,'방장만 테이블을 설정할 수 있습니다.',403);
   if ((op === 'seat' || (op === 'reserve' && wanted === true)) && !session.hasSeatOrReservation(id)) {
-    check(member.accountId,'이메일 인증 후 로그인해 주세요.',401);
-    for (const [other,entry] of Object.entries(state.members)) {
-      check(other === actor || entry.accountId !== member.accountId || !session.hasSeatOrReservation(sessionId(state,other)),
-        '같은 계정이 이미 이 테이블에서 참가하고 있습니다.',409);
-    }
+    requirePlayAccount(state,session,actor);
     await api.canPlay();
   }
   const priorPlan = state.offer ? session.plannedTable() : null;
@@ -276,7 +294,11 @@ export async function operateLobby(input,accountId,api,clock = Date.now) {
     // gives the new room its own chat archive and distinct room UUID.
     const abandoned = original && !Object.keys(state.members).length && !live(session) && !state.effects.length;
     if (!maintenance && !abandoned) {
-      if (input.op === 'join') session = join(state,session,actor,accountId,input.name,now);
+      if (input.op === 'join') {
+        const entering = !original || !state.members[actor];
+        session = join(state,session,actor,accountId,input.name,now);
+        if (entering && input.watchOnly !== true) await seatOnEntry(state,session,actor,api);
+      }
       const current = state.members[actor];
       if (current && now - current.seenAt >= HEARTBEAT_MS) current.seenAt = now;
       if (current && !current.receipts.includes(input.requestId)) {
