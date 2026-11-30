@@ -4,13 +4,14 @@ import {Worker} from 'node:worker_threads';
 import {once} from 'node:events';
 import {botAction, botObservation} from '../engine.js';
 import {rngFor} from '../lab/game.js';
-import {MODEL_CATALOG, decideTableTurn} from '../lab/table-agents.js';
+import {MODEL_CATALOG, decideTableTurn, isSelectableModel} from '../lab/table-agents.js';
 import {contractSearchAction} from '../lab/contract-search.js';
 import { HostSession } from '../session.js';
 import {settlements, TABLE_SCORING_VERSION, LEGACY_TABLE_SCORING_VERSION} from '../table-scoring.js';
 import {createGame, getSpectatorView} from '../table-deal.js';
 
 const guests = ['conn-amber', 'conn-blue', 'conn-coral', 'conn-denim'];
+const astra = 'astra_62_v3', opus = 'claude_opus55_v3';
 
 test('room handoff keeps the hand’s no-friend rule and settles its scoreboard once', () => {
   for (const [version, gain] of [[undefined, 32], [TABLE_SCORING_VERSION, 16]]) {
@@ -220,7 +221,7 @@ test('a replacement finishes for the original member, then keeps a separate scor
   assert.deepEqual([byId(botId).total,byId(botId).lastDelta],[botPay,botPay]);
   room.returnToRoom();
   assert.equal(byId(botId).seat,null);
-  room.setBotModels(Array(5).fill('heuristic'));
+  room.setBotModels(Array(5).fill(astra));
   room.start();
   assert.equal(room.players[1].memberId,botId);
   assert.equal(byId(botId).total,botPay);
@@ -237,7 +238,8 @@ test('a replacement finishes for the original member, then keeps a separate scor
 test('each seat independently draws from the installed table models when creating a room', t => {
   const draws = [0, .34, .99, .8, .45];
   const ids = MODEL_CATALOG.map(m => m.id);
-  for (const model of ['contract_search','recurrent_balanced','heuristic']) assert.ok(ids.includes(model));
+  assert.ok([astra, opus].every(id => ids.includes(id)));
+  assert.ok(['contract_search', 'recurrent_balanced', 'heuristic'].every(id => !ids.includes(id)));
   const expected = draws.map(fraction => ids[Math.floor(fraction * ids.length)]);
   const random = t.mock.method(Math, 'random', () => draws.shift());
   const room = new HostSession('방장');
@@ -249,10 +251,10 @@ test('each seat independently draws from the installed table models when creatin
 });
 
 test('a random model choice survives matching draws, room updates and host handoff', t => {
-  const room = new HostSession('방장', undefined, undefined, 10, {modelChoice:'heuristic', publicRoom:true});
+  const room = new HostSession('방장', undefined, undefined, 10, {modelChoice:opus, publicRoom:true});
   room.addGuest('guest', '친구', 'play');
-  assert.equal(room.viewFor('guest').modelChoice, 'heuristic');
-  assert.deepEqual(room.plannedTable().models, Array(5).fill('heuristic'));
+  assert.equal(room.viewFor('guest').modelChoice, opus);
+  assert.deepEqual(room.plannedTable().models, Array(5).fill(opus));
   const random = t.mock.method(Math, 'random', () => 0);
   room.setModelChoice('random');
   room.setModelChoice('random');
@@ -260,24 +262,59 @@ test('a random model choice survives matching draws, room updates and host hando
   assert.equal(random.mock.callCount(), 5);
   random.mock.restore();
   assert.equal(next.hostView().modelChoice, 'random');
-  assert.deepEqual(next.plannedTable().models, Array(5).fill('contract_search'));
-  next.setModelChoice('recurrent_balanced');
-  assert.deepEqual(next.plannedTable().models, Array(5).fill('recurrent_balanced'));
+  assert.deepEqual(next.plannedTable().models, Array(5).fill(MODEL_CATALOG[0].id));
+  next.setModelChoice(opus);
+  assert.deepEqual(next.plannedTable().models, Array(5).fill(opus));
   next.start();
-  assert.ok(next.players.filter(player => player.bot).every(player => player.modelId === 'recurrent_balanced'));
+  assert.ok(next.players.filter(player => player.bot).every(player => player.modelId === opus));
+});
+
+test('a signed legacy hand keeps its lineup through takeover, then uses current models for its rematch', () => {
+  const former = ['heuristic', opus, 'contract_search', astra, 'recurrent_balanced'];
+  const room = new HostSession('방장', undefined, former);
+  room.addGuest('new-host', '친구', 'play');
+  const packet = {handId:'signed-hand', revision:0, publicGame:getSpectatorView(createGame()), bots:[false,false,true,true,true]};
+  const next = HostSession.takeOver(room.handoffState(), 'new-host', packet);
+  assert.equal(next.prepareSelectableModels(), false);
+  assert.deepEqual(next.hostView().botModels, former);
+  assert.equal(next.players[2].modelId, 'contract_search');
+
+  next.syncChipHand({...packet, revision:1, publicGame:{...packet.publicGame, phase:'result', turn:null,
+    bid:{seat:1,points:15,suit:'H'}, declarer:1, friend:null, friendKnown:true,
+    result:{won:true,points:15,target:15,declarer:1,friend:null}}});
+  assert.equal(next.prepareSelectableModels(), true);
+  const models = next.plannedTable().models;
+  assert.ok(models.every(isSelectableModel));
+  assert.equal(models[1], opus);
+  assert.equal(models[3], astra);
+  assert.equal(next.prepareSelectableModels(), false);
+  assert.deepEqual(next.plannedTable().models, models);
+  assert.equal(next.hostView().players[2].modelId, former[2]);
+  next.startChipHand({...packet, handId:'next-hand', bots:[true,false,true,true,true]});
+  assert.equal(next.players[2].modelId, models[2]);
+});
+
+test('a retired model choice in a waiting room falls back to random before a new offer', () => {
+  const checkpoint = new HostSession('방장', undefined, Array(5).fill('heuristic')).handoffState();
+  checkpoint.modelChoice = 'heuristic';
+  const room = HostSession.restore(checkpoint);
+  assert.throws(() => room.setModelChoice('heuristic'), /모델/);
+  assert.equal(room.prepareSelectableModels(), true);
+  assert.equal(room.modelChoice, 'random');
+  assert.ok(room.plannedTable().models.every(isSelectableModel));
 });
 
 test('AI models follow their configured seats through replacements and rematches', () => {
   const room = fullRoom();
-  const models = ['heuristic', 'recurrent_balanced', 'contract_search', 'heuristic', 'contract_search'];
+  const models = [astra, opus, astra, opus, opus];
   room.setBotModels(models);
-  models[0] = 'recurrent_balanced';
+  models[0] = opus;
   const snapshot = room.view(1);
-  assert.equal(snapshot.botModels[0], 'heuristic');
-  snapshot.botModels[4] = 'heuristic';
-  assert.equal(room.view(1).botModels[4], 'contract_search');
+  assert.equal(snapshot.botModels[0], astra);
+  snapshot.botModels[4] = astra;
+  assert.equal(room.view(1).botModels[4], opus);
   const revision = room.revision;
-  for (const invalid of [[], Array(5), Array(5).fill('other'), Array(5).fill('legacy'), 'random']) {
+  for (const invalid of [[], Array(5), Array(5).fill('other'), Array(5).fill('heuristic'), 'random']) {
     assert.throws(() => room.setBotModels(invalid), /모델/);
     assert.equal(room.revision, revision);
   }
@@ -285,9 +322,9 @@ test('AI models follow their configured seats through replacements and rematches
   assert.throws(() => room.setBotModels(models), /대기실/);
   finishWithFriend(room, 1);
   room.removeGuest(guests[0]);
-  assert.equal(room.players[1].modelId, 'recurrent_balanced');
+  assert.equal(room.players[1].modelId, opus);
   room.start();
-  assert.equal(room.players[1].modelId, 'recurrent_balanced');
+  assert.equal(room.players[1].modelId, opus);
   assert.equal(room.round.turn, 1);
   assert.equal(room.view(2).game.botModels, undefined);
 });

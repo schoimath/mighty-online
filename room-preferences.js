@@ -1,5 +1,5 @@
 import {DEFAULT_RULES, validateRules} from './engine.js';
-import {commonModelChoice, isModelId} from './lab/table-agents.js';
+import {commonModelChoice, isSelectableModel} from './lab/table-agents.js';
 import {normalizeGameSpeed} from './table-timing.js';
 
 const storageKey = 'mighty-room-preferences';
@@ -10,8 +10,8 @@ export function roomPreferences() {
   let rules = DEFAULT_RULES;
   try { rules = validateRules(saved?.rules); } catch {}
   const roundLimit = saved?.roundLimit;
-  const modelChoice = isModelId(saved?.modelChoice) || saved?.modelChoice === 'random'
-    ? saved.modelChoice : commonModelChoice(saved?.models);
+  const previous = saved?.modelChoice ?? commonModelChoice(saved?.models);
+  const modelChoice = isSelectableModel(previous) ? previous : 'random';
   return {roundLimit:roundLimit === null || roundLimit === 20 ? roundLimit : 10,
     pace:normalizeGameSpeed(saved?.pace), rules, modelChoice};
 }

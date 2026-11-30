@@ -1370,6 +1370,7 @@ function publishAudience(joinedId) {
 
 function expectedChipTable() {
   if (mode !== 'host' || (authority.round && authority.round.phase !== 'result') || authority.hostView().scoreboard.complete) return null;
+  authority.prepareSelectableModels();
   const {seats, firstSeat} = authority.plannedTable();
   return {firstSeat, seats:seats.map(p => ({name:p.name, bot:Boolean(p.bot)}))};
 }
@@ -1497,6 +1498,7 @@ async function startRound() {
   if (departureHand) return false;
   if (mode === 'public') return Boolean(await publicAction('start'));
   if (mode === 'practice') {
+    authority.prepareSelectableModels();
     authority.start();
     publish();
     window.scrollTo(0,0);
@@ -1508,6 +1510,7 @@ async function startRound() {
   const table = authority;
   let pending;
   try {
+    table.prepareSelectableModels();
     const plan = table.plannedTable();
     const spec = chipManifest(plan, roomCode, roomAccounts.get(null), roomAccounts);
     const guestSeats = plan.seats.filter(p => !p.bot && p.id != null);

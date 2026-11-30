@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {operateLobby} from '../supabase/functions/public-lobby/lobby.js';
 import {lobbyHandler} from '../supabase/functions/public-lobby/handler.js';
 import {createGame,getSpectatorView} from '../table-deal.js';
+import {isSelectableModel} from '../lab/table-agents.js';
 
 const founder = {name:'별',credential:'a'.repeat(64),id:crypto.randomUUID()};
 const guest = {name:'달',credential:'b'.repeat(64),id:crypto.randomUUID()};
@@ -130,6 +131,51 @@ test('chat is archived once and delivered only for the current visit',async () =
   assert.ok(!JSON.stringify(delivered).includes(l.row.state.controlKey));
   assert.ok(!JSON.stringify(delivered).includes(Object.keys(l.row.state.members)[0]));
   assert.ok(!JSON.stringify(delivered).includes(founder.id));
+});
+
+test('a retired preference or waiting roster is replaced once in a public lobby',async () => {
+  const l = lobby();
+  const joined = await l.call(founder,'join',{preferences:{modelChoice:'contract_search'}});
+  assert.equal(joined.view.modelChoice,'random');
+  assert.ok(joined.view.botModels.every(isSelectableModel));
+
+  for (const choice of ['heuristic','random']) {
+    l.row.state.session.modelChoice = choice;
+    l.row.state.session.models[2] = 'heuristic';
+    const waiting = await l.call(founder,'poll');
+    assert.equal(waiting.view.modelChoice,'random');
+    assert.ok(waiting.view.botModels.every(isSelectableModel));
+    const version = l.row.revision;
+    assert.deepEqual((await l.call(founder,'poll')).view.botModels,waiting.view.botModels);
+    assert.equal(l.row.revision,version);
+  }
+  await assert.rejects(l.call(founder,'settings',{key:'modelChoice',value:'recurrent_balanced'}));
+});
+
+test('a public hand keeps the models in its offer through play and selects current models for the next offer',async () => {
+  const l = lobby();
+  await l.call(founder,'join');
+  const {offer} = await l.call(founder,'start');
+  const oldModels = ['contract_search','heuristic','recurrent_balanced','heuristic','contract_search'];
+  l.row.state.session.models = [...oldModels];
+  l.row.state.offer.spec.models = [...oldModels];
+  const pending = await l.call(founder,'poll');
+  assert.deepEqual(pending.offer.models,oldModels);
+  assert.deepEqual(pending.view.botModels,oldModels);
+  const started = await l.call(founder,'ready',{accepted:true,handId:offer.handId});
+  assert.deepEqual(started.view.botModels,oldModels);
+  assert.deepEqual(l.starts[0].models,oldModels);
+
+  const hand = await l.api.chips.read();
+  l.api.chips.read = async () => ({...hand,revision:1,publicGame:{...hand.publicGame,phase:'result',turn:null,
+    bid:{seat:0,points:15,suit:'H'},declarer:0,friend:null,friendKnown:true,
+    result:{won:true,points:15,target:15,declarer:0,friend:null}}});
+  assert.deepEqual((await l.call(founder,'poll')).view.botModels,oldModels);
+  l.elapse(10_000);
+  const next = await l.call(founder,'poll');
+  assert.notEqual(next.offer.handId,offer.handId);
+  assert.ok(next.offer.models.every(isSelectableModel));
+  assert.deepEqual(next.view.botModels,next.offer.models);
 });
 
 test('a legacy public table finishes its signed offer with the fixed clock and drops queued clock edits',async () => {

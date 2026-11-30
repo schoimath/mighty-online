@@ -1,4 +1,5 @@
 import {HostSession} from '../../../session.js';
+import {isModelId, isSelectableModel} from '../../../lab/table-agents.js';
 import {normalizeGameSpeed} from '../../../table-timing.js';
 import {beginOffer, acknowledgeOffer, advanceDeals, offerFor, controlNext} from './deals.js';
 
@@ -48,8 +49,10 @@ function open(input,actor,accountId,now) {
   check(accountId,'빈 공개 테이블을 열려면 로그인해 주세요.',401);
   const p = input.preferences ?? {};
   const name = input.name.trim();
+  const choice = p.modelChoice ?? 'random';
+  const modelChoice = isModelId(choice) && !isSelectableModel(choice) ? 'random' : choice;
   const session = new HostSession(name,p.rules,undefined,p.roundLimit === undefined ? 10 : p.roundLimit,
-    {publicRoom:true,hostSpectator:true,pace:p.pace,modelChoice:p.modelChoice ?? 'random'});
+    {publicRoom:true,hostSpectator:true,pace:p.pace,modelChoice});
   const state = {slot:input.slot,roomCode:'PUB00'+input.slot,owner:accountId,host:actor,
     controlKey:hex(crypto.getRandomValues(new Uint8Array(32))),controlTerm:1,
     members:{[actor]:newMember(accountId,name,now,0)},chat:[],chatSeq:0,effects:[],offer:null,nextRound:null};
@@ -310,6 +313,7 @@ export async function operateLobby(input,accountId,api,clock = Date.now) {
       }
     }
     if (original) state.controlTerm = original.controlTerm + Number(priorHost !== hostAccount(state));
+    if (!session.round && !state.offer) session.prepareSelectableModels();
     state.session = session.handoffState();
     const close = !Object.keys(state.members).length && !live(session) && !state.effects.length;
     let version = row.revision;

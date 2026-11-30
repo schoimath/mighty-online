@@ -4,13 +4,13 @@ import {jokerWasPlayed, withJokerStatus} from './table-joker.js';
 import {shouldDeclareSetting} from './bot-setting.js';
 import {roundScoringVersion, settlements, TABLE_SCORING_VERSION} from './table-scoring.js';
 import {HUMAN_TURN_MS, normalizeGameSpeed, THINKING_TIME_MS} from './table-timing.js';
-import {commonModelChoice, decideTableTurn, hasSeatMemory, isExternalModel, isModelId, memoryForReplacement, modelsForChoice} from './lab/table-agents.js';
+import {commonModelChoice, decideTableTurn, hasSeatMemory, isExternalModel, isModelId, isSelectableModel, memoryForReplacement, modelsForChoice} from './lab/table-agents.js';
 
 const BOT_NAMES = ['솔', '달', '별', '구름', '바다'];
 const validSeat = seat => Number.isInteger(seat) && seat >= 0 && seat < BOT_NAMES.length;
 
-function validateBotModels(models) {
-  if (!Array.isArray(models) || models.length !== BOT_NAMES.length || !Array.from(models).every(isModelId)) {
+function validateBotModels(models, accepts = isModelId) {
+  if (!Array.isArray(models) || models.length !== BOT_NAMES.length || !Array.from(models).every(accepts)) {
     throw new Error('다섯 자리의 AI 모델을 확인해 주세요.');
   }
   return [...models];
@@ -420,15 +420,30 @@ export class HostSession {
 
   setBotModels(models) {
     if (this.round) throw new Error('AI 모델은 대기실에서 변경할 수 있습니다.');
-    this.botModels = validateBotModels(models);
+    this.botModels = validateBotModels(models, isSelectableModel);
     this.modelChoice = commonModelChoice(models);
     this.revision++;
   }
 
   setModelChoice(choice) {
-    if (choice === this.modelChoice) return;
+    if (choice === this.modelChoice && (choice === 'random' || isSelectableModel(choice)) && this.botModels.every(isSelectableModel)) return;
     this.setBotModels(modelsForChoice(choice));
     this.modelChoice = choice;
+  }
+
+  // Call before offering a new hand. An outstanding offer retains its signed lineup.
+  prepareSelectableModels() {
+    if (this.round && this.round.phase !== 'result') return false;
+    const choice = isSelectableModel(this.modelChoice) ? this.modelChoice : 'random';
+    const needsModels = !this.botModels.every(isSelectableModel);
+    if (this.modelChoice === choice && !needsModels) return false;
+    if (needsModels) {
+      const replacements = modelsForChoice(choice);
+      this.botModels = this.botModels.map((id, seat) => choice === 'random' && isSelectableModel(id) ? id : replacements[seat]);
+    }
+    this.modelChoice = choice;
+    this.revision++;
+    return true;
   }
 
   setRules(rules) {
@@ -484,7 +499,7 @@ export class HostSession {
     this.#seatReservedPlayers();
     this.round = round;
     this.#resetBotMemory();
-    this.players = this.players.map((p, i) => p ?? this.botPlayer(i));
+    this.players = this.players.map((p, i) => p && !p.bot ? p : this.botPlayer(i));
     this.#practiceBanks = this.players.map(player => this.chipHandId || player.bot ? null : THINKING_TIME_MS);
     this.#settingCheck = null;
     this.#lastTimedAction = null;
@@ -534,6 +549,7 @@ export class HostSession {
     this.#chipRevision = -1;
     this.#dealtPlayers = null;
     this.players = this.players.map(p => p?.bot ? null : p);
+    this.prepareSelectableModels();
     if (this.#complete) {
       this.#completedRounds = 0;
       this.#lastSettlement.clear();

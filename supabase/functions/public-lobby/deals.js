@@ -10,6 +10,7 @@ function participants(spec) {
 
 export function beginOffer(state, session, now) {
   if (state.offer) return;
+  session.prepareSelectableModels();
   const accounts = new Map(Object.entries(state.members).map(([key, member]) =>
     [key === state.host ? null : key, member.accountId]));
   const plan = session.plannedTable();

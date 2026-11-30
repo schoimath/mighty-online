@@ -1,41 +1,48 @@
-import agents, {factories} from '../agent-kit/registry.js?v=1.1.20261130165237';
-import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.1.20261130165237';
-import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.1.20261130165237';
-import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.1.20261130165237';
-import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.1.20261130165237';
+import agents, {factories} from '../agent-kit/registry.js?v=1.1.20261130175523';
+import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.1.20261130175523';
+import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.1.20261130175523';
+import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.1.20261130175523';
+import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.1.20261130175523';
 import {rngFor} from './game.js';
-import {contractSearchAction} from './contract-search.js?v=1.1.20261130165237';
+import {contractSearchAction} from './contract-search.js?v=1.1.20261130175523';
 import {replayBalancedMemory, balancedTurn} from './table-memory.js';
 
-export const DEFAULT_MODEL = 'contract_search';
-export const MODEL_CATALOG = [
-  {id:DEFAULT_MODEL, label:'공약 탐색형', description:'주공이 바닥 세 장을 본 뒤 가능한 공약의 개인 정산을 모의 대국으로 비교합니다.'},
+// Existing hand manifests keep the model that was assigned at the deal.
+const knownModels = [
+  {id:'contract_search', label:'공약 탐색형', description:'주공이 바닥 세 장을 본 뒤 가능한 공약의 개인 정산을 모의 대국으로 비교합니다.'},
   {id:'recurrent_balanced', label:'기억형 · 균형', description:'앞선 수를 기억하고, 탐색이 도움이 된다고 학습한 차례에는 여러 카드를 냈을 때의 결과를 비교합니다.'},
 ];
+export const MODEL_CATALOG = [];
 const registered = new Map();
 for (const agent of agents) {
   const {id, label, description} = checkAgent(agent);
-  if (MODEL_CATALOG.some(model => model.id === id)) throw new Error('중복된 AI 모델 ID: ' + id);
+  if (knownModels.some(model => model.id === id)) throw new Error('중복된 AI 모델 ID: ' + id);
   registered.set(id, agent);
-  MODEL_CATALOG.push({id, label, description});
+  const model = {id, label, description};
+  knownModels.push(model);
+  if (id !== 'heuristic') MODEL_CATALOG.push(model);
 }
-export const isModelId = id => MODEL_CATALOG.some(model => model.id === id);
+export const DEFAULT_MODEL = MODEL_CATALOG[0]?.id ?? 'heuristic';
+export const modelInfo = id => knownModels.find(model => model.id === id);
+export const isModelId = id => Boolean(modelInfo(id));
+export const isSelectableModel = id => MODEL_CATALOG.some(model => model.id === id);
 export const hasSeatMemory = id => id === 'recurrent_balanced';
 export const isExternalModel = id => factories.has(registered.get(id));
 
 export function randomSeatModels(random = Math.random) {
+  if (!MODEL_CATALOG.length) throw new Error('선택할 수 있는 AI 모델이 없습니다.');
   return Array.from({length:5}, () => MODEL_CATALOG[Math.floor(random() * MODEL_CATALOG.length)].id);
 }
 
 export function commonModelChoice(models) {
   const first = models?.[0];
-  return Array.isArray(models) && models.length === 5 && isModelId(first) &&
+  return Array.isArray(models) && models.length === 5 && isSelectableModel(first) &&
     Array.from(models).every(id => id === first) ? first : 'random';
 }
 
 export function modelsForChoice(choice) {
   if (choice === 'random') return randomSeatModels();
-  if (!isModelId(choice)) throw new Error('전체 AI 모델을 확인해 주세요.');
+  if (!isSelectableModel(choice)) throw new Error('전체 AI 모델을 확인해 주세요.');
   return Array(5).fill(choice);
 }
 
