@@ -101,6 +101,12 @@
   .g-screen[data-phase="bid"] .g-auction-call > small { position: absolute; clip-path: inset(50%); }
 }
 
+@media (max-width: 479px) and (max-height: 610px) and (orientation: portrait) {
+  .g-felt:is([data-phase="play"], [data-phase="result"]) {
+    --center-height: 148px;
+  }
+}
+
 @media (orientation: landscape) and (max-width: 729px),
        (orientation: landscape) and (pointer: coarse) and (max-height: 540px) {
   .g-screen[data-phase="bid"] .g-cards {

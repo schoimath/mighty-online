@@ -223,6 +223,7 @@ function seatMarkup(ui, nameAt) {
     const balance = balanceText(balances?.[seat]);
     const chips = `<span class="g-seat-balance" data-chip-seat="${seat}"${balance ? '' : ' hidden'}><span class="visually-hidden">보유 칩 </span><span>${balance}</span></span>`;
     const timer = seat === view.seat ? "" : `<span class="g-seat-clock" data-clock-seat="${seat}" role="timer" aria-live="off" hidden></span>`;
+    const modelLine = model ? `<span class="g-seat-model">${escapeHtml(model)}</span>` : "";
     const header = `<span class="g-avatar g-avatar-${seat}" aria-label="${seat + 1}번 자리">${escapeHtml(avatar)}</span><span class="g-seat-tag"><span class="g-seat-identity"><span class="g-seat-name">${escapeHtml(name)}${seat === view.seat ? '<small>나</small>' : ""}</span>${standing}</span><span class="g-seat-meta">${chips}${timer}</span><span class="g-seat-detail">${isTurn ? '<i></i>' : ""}${status}</span></span>`;
     let call = "";
     if (inAuction) {
@@ -230,7 +231,7 @@ function seatMarkup(ui, nameAt) {
       const value = last ? (last.pass ? "패스" : suitMark(last.suit) + " " + escapeHtml(last.points) + "점") : (isTurn ? "입찰 차례" : "대기");
       call = `<span class="g-seat-call">${value}</span>`;
     }
-    return `<div class="g-seat g-seat-${offset} ${isTurn ? "g-seat-active" : ""} ${leader ? "g-seat-bidder" : ""} ${resolving?.winner === seat ? "g-trick-winner" : ""}" data-seat="${seat}" data-seat-role="${visibleRole(view, seat)}" role="group" aria-label="${escapeHtml(name)} 자리${model ? ' · ' + escapeHtml(model) : ''}"${model ? ' title="' + escapeHtml(model) + '"' : ""}><div class="g-seat-head">${header}</div>${call}${seatPile(view, seat)}</div>`;
+    return `<div class="g-seat g-seat-${offset} ${isTurn ? "g-seat-active" : ""} ${leader ? "g-seat-bidder" : ""} ${resolving?.winner === seat ? "g-trick-winner" : ""}" data-seat="${seat}" data-seat-role="${visibleRole(view, seat)}" role="group" aria-label="${escapeHtml(name)} 자리${model ? ' · ' + escapeHtml(model) : ''}"${model ? ' title="' + escapeHtml(model) + '"' : ""}><div class="g-seat-head">${header}</div>${call}${seatPile(view, seat)}${modelLine}</div>`;
   }).join("");
 }
 function setFlightOffset(element, prefix, from, to) {
