@@ -2,6 +2,8 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {dirname, extname, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {syncRegistry} from './agent-kit/sync-registry.mjs';
+import {modelFactorySource} from './agent-kit/model-factory.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const mime = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8',
@@ -9,17 +11,25 @@ const mime = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8
 const port = Number(process.env.PORT || 4173);
 const [flag, modelPath] = process.argv.slice(2);
 if (flag && (flag !== '--agent' || !modelPath)) throw new Error('사용법: node serve.mjs --agent 모델파일');
-const localModel = modelPath && await readFile(resolve(modelPath));
+const localModel = modelPath && await readFile(resolve(modelPath), 'utf8');
+const previewRegistry = localModel === undefined ? null : [
+  "import installed, {factories as installedFactories} from './registry.js?installed';",
+  "import {modelRuntime} from './model-runtime.js';",
+  "const create = " + modelFactorySource(localModel, modelPath) + ";",
+  "const local = create(modelRuntime(0));",
+  "export const factories = new Map([...installedFactories, [local, create]]);",
+  "export default [...installed.filter(agent => agent.id !== local.id), local];",
+].join('\n');
+await syncRegistry();
 createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     const path = decodeURIComponent(url.pathname);
-    if (localModel) {
+    if (previewRegistry !== null) {
       const js = {'Content-Type':mime['.js'], 'Cache-Control':'no-store'};
       if (path === '/agent-kit/local-model.js') return res.writeHead(200, js).end(localModel);
       if (path === '/agent-kit/registry.js' && !url.searchParams.has('installed')) {
-        return res.writeHead(200, js).end("import installed from './registry.js?installed';\n" +
-          "import local from './local-model.js';\nexport default [...installed, local];");
+        return res.writeHead(200, js).end(previewRegistry);
       }
       if (path === '/account-config.js') return res.writeHead(200, js).end("export const accountConfig = {url:'', publishableKey:''};");
     }

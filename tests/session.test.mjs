@@ -336,7 +336,13 @@ test('the browser worker identifies the model that made each decision', async ()
       const reply = once(worker,'message');
       worker.postMessage({revision:17, modelId, seed, view});
       const [packet] = await reply;
-      assert.deepEqual(packet, {revision:17, modelId, ...decideTableTurn({modelId, view, seed})});
+      const expected = {revision:17, modelId, ...decideTableTurn({modelId, view, seed})};
+      if (expected.memory?.token) {
+        // Each runner issues its own commit token for an equivalent proposal.
+        assert.equal(typeof packet.memory?.token, 'string');
+        expected.memory.token = packet.memory.token;
+      }
+      assert.deepEqual(packet, expected);
     }
   } finally {
     await worker.terminate();
@@ -625,7 +631,12 @@ test('the fifth card counts as a public Joker even when the declarer covers the 
   for (const {id:modelId} of MODEL_CATALOG) {
     const request = {modelId, seed:38, view:raw};
     const actual = decideTableTurn(request);
-    assert.deepEqual(actual, decideTableTurn({...request, view:{...raw, jokerPlayed:true, choices:{...raw.choices, plays}}}));
+    const expected = decideTableTurn({...request, view:{...raw, jokerPlayed:true, choices:{...raw.choices, plays}}});
+    if (expected.memory?.token) {
+      assert.equal(typeof actual.memory?.token, 'string');
+      expected.memory.token = actual.memory.token;
+    }
+    assert.deepEqual(actual, expected);
     assert.ok(!actual.action.jokerCall);
   }
   assert.deepEqual(plays.filter(p => p.card === 'C3'), [{card:'C3'}]);

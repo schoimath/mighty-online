@@ -1,9 +1,10 @@
 import {Worker, isMainThread, parentPort, workerData} from 'node:worker_threads';
 import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createLiveEnv} from '../lab/live-game.js';
 import {rngFor} from '../lab/game.js';
-import {checkAgent, runAgent} from './protocol.js';
+import {runAgent} from './protocol.js';
+import {defaultPolicySeeds, loadModelFactory} from './load-model.mjs';
 import cooperative from './cooperative.js';
 
 function checkPhases(agent) {
@@ -31,12 +32,13 @@ function play(agent, seat, seed) {
 
 if (!isMainThread) {
   const {url, deals, firstSeed} = workerData;
-  const agent = checkAgent((await import(url)).default);
+  const create = await loadModelFactory(fileURLToPath(url));
+  const agent = create(defaultPolicySeeds[0]);
   checkPhases(agent);
   let wins = 0, netChips = 0;
   for (let n = 0; n < deals; n++) {
     for (let seat = 0; seat < 5; seat++) {
-      const result = play(agent, seat, (firstSeed + n) >>> 0);
+      const result = play(create(defaultPolicySeeds[seat]), seat, (firstSeed + n) >>> 0);
       wins += result.win;
       netChips += result.settlement;
       parentPort.postMessage(null);
@@ -49,7 +51,7 @@ if (!isMainThread) {
   if (!Number.isSafeInteger(deals) || deals < 1 || !Number.isInteger(firstSeed) || firstSeed < 0 || firstSeed > 0xffffffff) {
     throw new Error('사용법: node agent-kit/check.mjs [모델 파일] [양의 배분 수] [0~4294967295 시드]');
   }
-  const url = file ? pathToFileURL(resolve(file)).href : new URL('./starter.js', import.meta.url).href;
+  const url = file ? pathToFileURL(resolve(file)).href : new URL('./starter-v2.js', import.meta.url).href;
   const worker = new Worker(new URL(import.meta.url), {workerData:{url, deals, firstSeed}});
   const timer = setTimeout(() => {
     console.error('AI 검증 시간이 한 판에서 30초를 초과했습니다.');

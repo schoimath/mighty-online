@@ -1483,7 +1483,7 @@ function takeBotTurn() {
       const {data} = event;
       if (data?.revision !== revision) return;
       // Older cached workers compute every turn using the original search model.
-      if (data.modelId !== request.modelId || ('memory' in request && data.memory == null)) { fallback(event); return; }
+      if (data.modelId !== request.modelId || ('memory' in request && !Object.hasOwn(data, 'memory'))) { fallback(event); return; }
       finish(data.action, data.memory);
     };
     botWorker.onerror = fallback;

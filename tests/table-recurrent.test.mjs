@@ -4,11 +4,54 @@ import {HostSession} from '../session.js';
 import {rngFor} from '../lab/game.js';
 import {balancedTurn, replayBalancedMemory} from '../lab/table-memory-entry.js';
 import {botObservation} from '../engine.js';
-import {playLiveEpisode} from '../lab/live-game.js';
+import {createLiveEnv, playLiveEpisode} from '../lab/live-game.js';
 import {ruleAction} from '../lab/rules-agents.js';
 import {decideTableTurn} from '../lab/table-agents.js';
 import {conserveMightyOnTrumpAce, conserveOpeningJoker} from '../table-tactics.js';
 import {preferTrumpLead} from '../table-trump-lead.js';
+import {tablePlayView, withTableStrategy} from '../lab/table-strategy.js';
+import {playRequest} from '../agent-kit/protocol.js';
+
+test('preparation decisions preserve the trained seat state through the pickup, revision and friend call', () => {
+  const env = createLiveEnv({seed:101,firstSeat:3});
+  let memory = null;
+  function compare() {
+    const view = env.observe(3);
+    const expected = withTableStrategy(view, table => balancedTurn(table, rngFor(17), memory));
+    const reply = decideTableTurn({modelId:'recurrent_balanced',view,seed:17,memory});
+    assert.deepEqual(reply, expected);
+    memory = reply.memory;
+  }
+  compare();
+  env.step({type:'bid',suit:'H',points:14});
+  for (let i = 0; i < 4; i++) env.step({type:'pass'});
+  compare();
+  env.step({type:'discard',cards:env.observe(3).hand.slice(0,3),contract:{suit:'D',points:16}});
+  compare();
+});
+
+test('P history reconstructs the table models’ features throughout a deal for every friend call', () => {
+  const calls = ['outside', 'own', 'buried', 'first', 'none'];
+  for (const [seat, kind] of calls.entries()) {
+    const env = createLiveEnv({seed:101 + seat, firstSeat:seat});
+    env.step({type:'bid', suit:'H', points:14});
+    for (let i = 0; i < 4; i++) env.step({type:'pass'});
+    const buried = env.observe(seat).hand.slice(0,3);
+    env.step({type:'discard', cards:buried, contract:{suit:'D', points:16}});
+    const card = {own:env.observe(seat).hand[0], buried:buried[0], outside:env.observe((seat+1)%5).hand[0]}[kind];
+    env.step(card ? {type:'friend', kind:'card', card} : {type:'friend', kind});
+    while (!env.done) {
+      const view = env.observe(env.turn);
+      const {R, observations} = playRequest(view);
+      const fromP = tablePlayView(R, observations);
+      for (const key of ['rules','scoringVersion','hand','knownKitty','discarded','bid','bidHistory','counts',
+        'selfRole','friend','friendKnown','trickNo','trick','playedTricks','lastTrick','jokerPlayed','captured','scores']) {
+        assert.deepEqual(fromP[key], view[key], key + ' in ' + kind + ' on trick ' + view.trickNo);
+      }
+      env.step({type:'play', ...view.choices.plays.at(-1)});
+    }
+  }
+});
 
 test('four identical models keep separate private memories through worker retries and a rematch', () => {
   const room = new HostSession('방장', undefined, Array(5).fill('recurrent_balanced'));

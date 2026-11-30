@@ -4,7 +4,7 @@ import {jokerWasPlayed, withJokerStatus} from './table-joker.js';
 import {shouldDeclareSetting} from './bot-setting.js';
 import {roundScoringVersion, settlements, TABLE_SCORING_VERSION} from './table-scoring.js';
 import {HUMAN_TURN_MS, normalizeGameSpeed, THINKING_TIME_MS} from './table-timing.js';
-import {commonModelChoice, decideTableTurn, hasSeatMemory, isModelId, memoryForReplacement, modelsForChoice} from './lab/table-agents.js';
+import {commonModelChoice, decideTableTurn, hasSeatMemory, isExternalModel, isModelId, memoryForReplacement, modelsForChoice} from './lab/table-agents.js';
 
 const BOT_NAMES = ['솔', '달', '별', '구름', '바다'];
 const validSeat = seat => Number.isInteger(seat) && seat >= 0 && seat < BOT_NAMES.length;
@@ -620,9 +620,9 @@ export class HostSession {
     const seat = this.round.turn;
     const modelId = this.botModels[seat];
     const view = getTableBotObservation(this.round, seat);
-    const memory = memoryForReplacement(modelId, this.#guestDecisions[seat]);
+    const memory = isExternalModel(modelId) ? this.#botMemory[seat] : memoryForReplacement(modelId, this.#guestDecisions[seat]);
     const decision = decideTableTurn({modelId, view, memory});
-    this.#applyTurn(seat, decision.action);
+    this.#applyTurn(seat, decision.action, decision.memory);
     this.#lastTimedAction = {seat, revision:this.revision};
     return true;
   }
@@ -631,7 +631,7 @@ export class HostSession {
     if (!this.botTurn) return null;
     const seat = this.round.turn, modelId = this.players[seat].modelId;
     const request = {revision:this.revision, seed, modelId, view:getTableBotObservation(this.round, seat)};
-    if (hasSeatMemory(modelId)) request.memory = structuredClone(this.#botMemory[seat]);
+    if (hasSeatMemory(modelId) || isExternalModel(modelId)) request.memory = structuredClone(this.#botMemory[seat]);
     return request;
   }
 
@@ -665,8 +665,15 @@ export class HostSession {
     this.#finishPracticeTurn(seat, now);
     this.#startPracticeTurn();
     this.#settingCheck = null;
-    if (this.round.dealNo !== dealNo) this.#resetBotMemory();
-    else if (!track && memory != null) this.#botMemory[seat] = structuredClone(memory);
+    if (!track && memory != null) this.#botMemory[seat] = structuredClone(memory);
+    if (this.round.dealNo !== dealNo) {
+      // Recurrent features describe this deal. A submitted model lives for the
+      // whole hand, including auctions repeated after everybody passes.
+      for (let i = 0; i < this.botModels.length; i++) {
+        if (!isExternalModel(this.botModels[i])) this.#botMemory[i] = null;
+      }
+      this.#guestDecisions = Array.from({length:5}, () => []);
+    }
     this.#recordResult();
     if (action.type === 'bid' || action.type === 'pass') {
       const entry = this.round.bidHistory.at(-1);

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {botObservation, mighty, winningPlay} from '../engine.js';
 import {createGame, applyAction} from '../table-deal.js';
 import {rngFor} from '../lab/game.js';
-import {decideTableTurn, MODEL_CATALOG} from '../lab/table-agents.js';
+import {decideTableTurn} from '../lab/table-agents.js';
+import {clubPolicies} from './table-policy-models.mjs';
 import {conserveMightyOnTrumpAce} from '../table-tactics.js';
 
 function friendTurn(seed, trump, opening, followers = [], points = 14) {
@@ -32,7 +33,7 @@ test('Mighty friend lets the declarer draw trumps with the ace while the Joker i
   assert.ok(view.choices.plays.some(p => p.card === 'SA'));
   const allowed = conserveMightyOnTrumpAce(view);
   assert.deepEqual(allowed.choices.plays.map(p => p.card), ['HK','H10','H8','H5']);
-  for (const {id} of MODEL_CATALOG) {
+  for (const id of clubPolicies) {
     const {action} = decideTableTurn({modelId:id, view, seed:17});
     assert.ok(allowed.choices.plays.some(p => p.card === action.card), id);
   }

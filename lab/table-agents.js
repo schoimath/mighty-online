@@ -1,8 +1,10 @@
-import agents from '../agent-kit/registry.js?v=1.1.20261129002331';
-import {checkAgent, runAgent} from '../agent-kit/protocol.js?v=1.1.20261129002331';
-import {withTableStrategy} from './table-strategy.js?v=1.1.20261129002331';
+import agents, {factories} from '../agent-kit/registry.js?v=1.1.20261130165237';
+import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.1.20261130165237';
+import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.1.20261130165237';
+import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.1.20261130165237';
+import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.1.20261130165237';
 import {rngFor} from './game.js';
-import {contractSearchAction} from './contract-search.js?v=1.1.20261129002331';
+import {contractSearchAction} from './contract-search.js?v=1.1.20261130165237';
 import {replayBalancedMemory, balancedTurn} from './table-memory.js';
 
 export const DEFAULT_MODEL = 'contract_search';
@@ -19,6 +21,7 @@ for (const agent of agents) {
 }
 export const isModelId = id => MODEL_CATALOG.some(model => model.id === id);
 export const hasSeatMemory = id => id === 'recurrent_balanced';
+export const isExternalModel = id => factories.has(registered.get(id));
 
 export function randomSeatModels(random = Math.random) {
   return Array.from({length:5}, () => MODEL_CATALOG[Math.floor(random() * MODEL_CATALOG.length)].id);
@@ -48,18 +51,72 @@ function chooseModelTurn(modelId, view, rng, memory, recurrentTurn) {
   }
 }
 
+// Keep at most the latest instance per seat in one worker/request. Only an
+// accepted token can reuse it; retries, stale replies and worker restarts
+// reconstruct the same private state from the caller's committed history.
+export function createTableRunner() {
+  const instances = new Map();
+  return request => decideTableTurn(request, balancedTurn, instances);
+}
+
+function externalTurn(factory, modelId, view, turnSeed, previous, instances) {
+  const seat = view.seat;
+  const memory = previous?.modelId === modelId && previous.seat === seat ? previous : null;
+  const seed = memory?.seed ?? turnSeed;
+  const cached = instances?.get(seat);
+  // Always remove a borrowed instance before running user code. A throw may
+  // have changed its closure even when no proposal is committed.
+  instances?.delete(seat);
+  let agent;
+  if (memory && cached && cached.token === memory.token) agent = cached.agent;
+  else {
+    agent = factory(modelRuntime(seed));
+    for (const saved of memory?.turns ?? []) {
+      const record = JSON.parse(saved);
+      invokePolicy(agent, record.format ? expandTurn(record) : record);
+    }
+  }
+  const turns = factory.observationOnly ? [] : [...(memory?.turns ?? [])];
+  const action = runAgent(agent, view, turnSeed, factory.observationOnly ? undefined : input => {
+    // PostgreSQL JSONB can reorder object keys. Preserve the original callback
+    // order for policies that enumerate fields when reconstructing features.
+    turns.push(JSON.stringify(input.observations ? compactTurn(input) : input));
+  });
+  const token = crypto.randomUUID();
+  instances?.set(seat, {token, agent});
+  return {action, memory:{modelId, seat, seed, token, turns}};
+}
+
 // The host commits a worker's proposed memory only after accepting the move.
-export function decideTableTurn({modelId = DEFAULT_MODEL, view, seed, memory}, recurrentTurn = balancedTurn) {
+export function decideTableTurn({modelId = DEFAULT_MODEL, view, seed, memory}, recurrentTurn = balancedTurn, instances) {
   const turnSeed = seed ?? crypto.getRandomValues(new Uint32Array(1))[0];
   const agent = registered.get(modelId);
   if (agent) {
+    const factory = factories.get(agent);
     try {
+      if (factory) return externalTurn(factory, modelId, view, turnSeed, memory, instances);
       return {action:runAgent(agent, view, turnSeed)};
     } catch (error) {
       if (modelId === 'heuristic') throw error;
       console.warn('AI 선택 실패, 협력형이 이번 수를 대신합니다.', modelId);
-      return {action:runAgent(registered.get('heuristic'), view, turnSeed)};
+      return {action:runAgent(registered.get('heuristic'), view, turnSeed), ...(factory ? {memory:memory ?? null} : {})};
     }
   }
-  return withTableStrategy(view, table => chooseModelTurn(modelId, table, rngFor(turnSeed), memory, recurrentTurn));
+  // The bundled models keep their private search RNG and recurrent state.
+  // The S/P boundary sees the same seat projection as an installed module.
+  let decision;
+  function choose(observation) {
+    decision = withTableStrategy(observation, table => chooseModelTurn(modelId, table, rngFor(turnSeed), memory, recurrentTurn));
+    return decision.action;
+  }
+  const native = {id:modelId,
+    selectContractAction(R, observations, situation) {
+      return modelOutput(choose(tableStrategyView(R, observations, situation)));
+    },
+    pickCardToPlay(R, observations) {
+      return modelOutput(choose(tablePlayView(R, observations)));
+    }
+  };
+  const action = runAgent(native, view, turnSeed);
+  return {...decision, action};
 }

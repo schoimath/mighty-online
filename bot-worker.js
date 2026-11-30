@@ -1,5 +1,6 @@
-import {decideTableTurn, DEFAULT_MODEL} from './lab/table-agents.js?v=1.1.20261129002331';
+import {createTableRunner, DEFAULT_MODEL} from './lab/table-agents.js?v=1.1.20261130165237';
 
+const decide = createTableRunner();
 self.onmessage = ({data}) => {
-  self.postMessage({revision:data.revision, modelId:data.modelId ?? DEFAULT_MODEL, ...decideTableTurn(data)});
+  self.postMessage({revision:data.revision, modelId:data.modelId ?? DEFAULT_MODEL, ...decide(data)});
 };

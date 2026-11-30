@@ -5,7 +5,7 @@ import {shouldDeclareSetting} from '../../../bot-setting.js';
 import {roundScoringVersion, settlements} from '../../../table-scoring.js';
 import {handSeries} from '../../../table-series.js';
 import {jokerWasPlayed, withJokerStatus} from '../../../table-joker.js';
-import {decideTableTurn, hasSeatMemory, isModelId, memoryForReplacement} from '../../../lab/table-agents.js';
+import {createTableRunner, hasSeatMemory, isExternalModel, isModelId, memoryForReplacement} from '../../../lab/table-agents.js';
 import {botTurnDelay, HUMAN_TURN_MS, normalizeGameSpeed, paceMultiplier, THINKING_TIME_MS} from '../../../table-timing.js';
 
 const RECONNECT_MS = 120_000;
@@ -172,10 +172,13 @@ function move(row, action, now, memory = null, botTime = now) {
     resolveSetting(r, seat, proof);
   } else {
     applyAction(r, seat, action, undefined, track ? s.history[seat] : undefined);
+    if (!track && memory !== null) s.memory[seat] = memory;
     if (r.dealNo !== before) {
-      s.memory.fill(null);
+      // An all-pass auction reshuffles inside this hand. External S/P seats
+      // retain the same lifetime as G; the native GRU restarts at the deal.
+      s.memory = s.memory.map((value, index) => isExternalModel(s.models[index]) ? value : null);
       s.history = Array.from({length:5}, () => []);
-    } else if (!track && memory !== null) s.memory[seat] = memory;
+    }
     if (action.type === 'bid' || action.type === 'pass') {
       const entry = r.bidHistory.at(-1);
       if (entry) entry.name = name;
@@ -196,6 +199,7 @@ function advanceDue(row, now, catchup) {
   // so expensive bot decisions or repeated redeals can resume on another call.
   const limit = finishing || (catchup && allBots) ? MAX_UNATTENDED_MOVES : catchup ? 5 : 1;
   const deadline = performance.now() + CATCHUP_BUDGET_MS;
+  const run = createTableRunner();
   for (let i = 0; i < limit && !s.round.result && due <= now; i++) {
     const seat = s.round.turn;
     if (!s.bots[seat] && s.soloPresenceUntil != null && s.soloPresenceUntil <= now) {
@@ -204,10 +208,11 @@ function advanceDue(row, now, catchup) {
     }
     const assisted = !s.bots[seat];
     const view = getTableBotObservation(s.round, seat);
-    const memory = assisted ? memoryForReplacement(s.models[seat], s.history[seat]) : s.memory[seat];
+    const memory = assisted && !isExternalModel(s.models[seat])
+      ? memoryForReplacement(s.models[seat], s.history[seat]) : s.memory[seat];
     const next = !assisted && shouldDeclareSetting(view) && settingProof(s.round, seat)?.success
       ? {action:{type:'claim'}}
-      : decideTableTurn({modelId:s.models[seat], view, memory});
+      : run({modelId:s.models[seat], view, memory});
     move(row, next.action, now, next.memory, catchup && !finishing && !assisted ? due : now);
     if (assisted) s.lastTimedAction = {seat, revision:row.revision + 1};
     if (finishing && !s.round.result) s.dueAt = now;
