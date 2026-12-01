@@ -4,10 +4,14 @@ import {jokerWasPlayed, withJokerStatus} from './table-joker.js';
 import {shouldDeclareSetting} from './bot-setting.js';
 import {roundScoringVersion, settlements, TABLE_SCORING_VERSION} from './table-scoring.js';
 import {HUMAN_TURN_MS, normalizeGameSpeed, THINKING_TIME_MS} from './table-timing.js';
-import {commonModelChoice, decideTableTurn, hasSeatMemory, isExternalModel, isModelId, isSelectableModel, memoryForReplacement, modelsForChoice} from './lab/table-agents.js';
+import {commonModelChoice, decideTableTurn, hasSeatMemory, isExternalModel, isModelId, isRandomSeatModel, isSelectableModel, memoryForReplacement, modelsForChoice} from './lab/table-agents.js';
 
 const BOT_NAMES = ['솔', '달', '별', '구름', '바다'];
 const validSeat = seat => Number.isInteger(seat) && seat >= 0 && seat < BOT_NAMES.length;
+
+function matchesModelChoice(id, choice) {
+  return choice === 'random' ? isRandomSeatModel(id) : id === choice && isSelectableModel(id);
+}
 
 function validateBotModels(models, accepts = isModelId) {
   if (!Array.isArray(models) || models.length !== BOT_NAMES.length || !Array.from(models).every(accepts)) {
@@ -426,7 +430,7 @@ export class HostSession {
   }
 
   setModelChoice(choice) {
-    if (choice === this.modelChoice && (choice === 'random' || isSelectableModel(choice)) && this.botModels.every(isSelectableModel)) return;
+    if (choice === this.modelChoice && this.botModels.every(id => matchesModelChoice(id, choice))) return;
     this.setBotModels(modelsForChoice(choice));
     this.modelChoice = choice;
   }
@@ -435,11 +439,11 @@ export class HostSession {
   prepareSelectableModels() {
     if (this.round && this.round.phase !== 'result') return false;
     const choice = isSelectableModel(this.modelChoice) ? this.modelChoice : 'random';
-    const needsModels = !this.botModels.every(isSelectableModel);
+    const needsModels = !this.botModels.every(id => matchesModelChoice(id, choice));
     if (this.modelChoice === choice && !needsModels) return false;
     if (needsModels) {
       const replacements = modelsForChoice(choice);
-      this.botModels = this.botModels.map((id, seat) => choice === 'random' && isSelectableModel(id) ? id : replacements[seat]);
+      this.botModels = this.botModels.map((id, seat) => matchesModelChoice(id, choice) ? id : replacements[seat]);
     }
     this.modelChoice = choice;
     this.revision++;

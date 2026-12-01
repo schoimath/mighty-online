@@ -1,10 +1,10 @@
-import agents, {factories} from '../agent-kit/registry.js?v=1.1.20261130193504';
-import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.1.20261130193504';
-import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.1.20261130193504';
-import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.1.20261130193504';
-import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.1.20261130193504';
+import agents, {factories} from '../agent-kit/registry.js?v=1.1.20261202004918';
+import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.1.20261202004918';
+import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.1.20261202004918';
+import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.1.20261202004918';
+import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.1.20261202004918';
 import {rngFor} from './game.js';
-import {contractSearchAction} from './contract-search.js?v=1.1.20261130193504';
+import {contractSearchAction} from './contract-search.js?v=1.1.20261202004918';
 import {replayBalancedMemory, balancedTurn} from './table-memory.js';
 
 // Existing hand manifests keep the model that was assigned at the deal.
@@ -22,16 +22,18 @@ for (const agent of agents) {
   knownModels.push(model);
   if (id !== 'heuristic') MODEL_CATALOG.push(model);
 }
+const randomModelIds = ['astra_62_v4', 'claude_opus55_v4'].filter(id => registered.has(id));
 export const DEFAULT_MODEL = MODEL_CATALOG[0]?.id ?? 'heuristic';
 export const modelInfo = id => knownModels.find(model => model.id === id);
 export const isModelId = id => Boolean(modelInfo(id));
 export const isSelectableModel = id => MODEL_CATALOG.some(model => model.id === id);
+export const isRandomSeatModel = id => randomModelIds.includes(id);
 export const hasSeatMemory = id => id === 'recurrent_balanced';
 export const isExternalModel = id => factories.has(registered.get(id));
 
 export function randomSeatModels(random = Math.random) {
-  if (!MODEL_CATALOG.length) throw new Error('선택할 수 있는 AI 모델이 없습니다.');
-  return Array.from({length:5}, () => MODEL_CATALOG[Math.floor(random() * MODEL_CATALOG.length)].id);
+  if (!randomModelIds.length) throw new Error('랜덤으로 배정할 AI 모델이 없습니다.');
+  return Array.from({length:5}, () => randomModelIds[Math.floor(random() * randomModelIds.length)]);
 }
 
 export function commonModelChoice(models) {

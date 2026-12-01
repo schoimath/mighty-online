@@ -4,7 +4,7 @@ import {Worker} from 'node:worker_threads';
 import {once} from 'node:events';
 import {botAction, botObservation} from '../engine.js';
 import {rngFor} from '../lab/game.js';
-import {MODEL_CATALOG, decideTableTurn, isSelectableModel} from '../lab/table-agents.js';
+import {MODEL_CATALOG, decideTableTurn, isRandomSeatModel} from '../lab/table-agents.js';
 import {contractSearchAction} from '../lab/contract-search.js';
 import { HostSession } from '../session.js';
 import {settlements, TABLE_SCORING_VERSION, LEGACY_TABLE_SCORING_VERSION} from '../table-scoring.js';
@@ -12,6 +12,7 @@ import {createGame, getSpectatorView} from '../table-deal.js';
 
 const guests = ['conn-amber', 'conn-blue', 'conn-coral', 'conn-denim'];
 const astra = 'astra_62_v3', opus = 'claude_opus55_v3';
+const v4 = ['astra_62_v4', 'claude_opus55_v4'];
 
 test('room handoff keeps the hand’s no-friend rule and settles its scoreboard once', () => {
   for (const [version, gain] of [[undefined, 32], [TABLE_SCORING_VERSION, 16]]) {
@@ -235,12 +236,12 @@ test('a replacement finishes for the original member, then keeps a separate scor
   assert.equal(board().members.reduce((sum,m) => sum + m.total,0),0);
 });
 
-test('each seat independently draws from the installed table models when creating a room', t => {
+test('each seat independently draws from the two v4 models when creating a room', t => {
   const draws = [0, .34, .99, .8, .45];
   const ids = MODEL_CATALOG.map(m => m.id);
-  assert.ok([astra, opus].every(id => ids.includes(id)));
+  assert.ok([astra, opus, ...v4].every(id => ids.includes(id)));
   assert.ok(['contract_search', 'recurrent_balanced', 'heuristic'].every(id => !ids.includes(id)));
-  const expected = draws.map(fraction => ids[Math.floor(fraction * ids.length)]);
+  const expected = draws.map(fraction => v4[Math.floor(fraction * v4.length)]);
   const random = t.mock.method(Math, 'random', () => draws.shift());
   const room = new HostSession('방장');
   random.mock.restore();
@@ -262,7 +263,7 @@ test('a random model choice survives matching draws, room updates and host hando
   assert.equal(random.mock.callCount(), 5);
   random.mock.restore();
   assert.equal(next.hostView().modelChoice, 'random');
-  assert.deepEqual(next.plannedTable().models, Array(5).fill(MODEL_CATALOG[0].id));
+  assert.deepEqual(next.plannedTable().models, Array(5).fill(v4[0]));
   next.setModelChoice(opus);
   assert.deepEqual(next.plannedTable().models, Array(5).fill(opus));
   next.start();
@@ -270,7 +271,7 @@ test('a random model choice survives matching draws, room updates and host hando
 });
 
 test('a signed legacy hand keeps its lineup through takeover, then uses current models for its rematch', () => {
-  const former = ['heuristic', opus, 'contract_search', astra, 'recurrent_balanced'];
+  const former = ['heuristic', opus, 'contract_search', v4[1], astra];
   const room = new HostSession('방장', undefined, former);
   room.addGuest('new-host', '친구', 'play');
   const packet = {handId:'signed-hand', revision:0, publicGame:getSpectatorView(createGame()), bots:[false,false,true,true,true]};
@@ -284,9 +285,8 @@ test('a signed legacy hand keeps its lineup through takeover, then uses current 
     result:{won:true,points:15,target:15,declarer:1,friend:null}}});
   assert.equal(next.prepareSelectableModels(), true);
   const models = next.plannedTable().models;
-  assert.ok(models.every(isSelectableModel));
-  assert.equal(models[1], opus);
-  assert.equal(models[3], astra);
+  assert.ok(models.every(isRandomSeatModel));
+  assert.equal(models[3], v4[1]);
   assert.equal(next.prepareSelectableModels(), false);
   assert.deepEqual(next.plannedTable().models, models);
   assert.equal(next.hostView().players[2].modelId, former[2]);
@@ -301,7 +301,21 @@ test('a retired model choice in a waiting room falls back to random before a new
   assert.throws(() => room.setModelChoice('heuristic'), /모델/);
   assert.equal(room.prepareSelectableModels(), true);
   assert.equal(room.modelChoice, 'random');
-  assert.ok(room.plannedTable().models.every(isSelectableModel));
+  assert.ok(room.plannedTable().models.every(isRandomSeatModel));
+});
+
+test('matching v3 seats in a saved random room migrate while a manual v3 choice persists', () => {
+  for (const id of [astra, opus]) {
+    const manual = new HostSession('방장', undefined, Array(5).fill(id));
+    const checkpoint = manual.handoffState();
+    assert.equal(manual.prepareSelectableModels(), false);
+    assert.deepEqual(manual.plannedTable().models, Array(5).fill(id));
+    checkpoint.modelChoice = 'random';
+    const restored = HostSession.restore(checkpoint);
+    restored.setModelChoice('random');
+    assert.ok(restored.plannedTable().models.every(isRandomSeatModel));
+    assert.equal(restored.prepareSelectableModels(), false);
+  }
 });
 
 test('AI models follow their configured seats through replacements and rematches', () => {

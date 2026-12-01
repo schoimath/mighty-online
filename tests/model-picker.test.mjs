@@ -4,20 +4,22 @@ import {MODEL_CATALOG, modelsForChoice, randomSeatModels} from '../lab/table-age
 import {modelLabel, modelSettings, roomModelOption} from '../model-picker.js';
 import {roomPreferences} from '../room-preferences.js';
 
-const active = ['astra_62_v3', 'claude_opus55_v3'];
+const v3 = ['astra_62_v3', 'claude_opus55_v3'];
+const v4 = ['astra_62_v4', 'claude_opus55_v4'];
+const active = [...v3, ...v4];
 const retired = ['contract_search', 'recurrent_balanced', 'heuristic'];
 
-test('practice and lobby selectors show the two reviewed models plus random', () => {
+test('practice and lobby allow manual v3 and v4 picks while random assigns only v4', () => {
   for (const html of [modelSettings(), roomModelOption({modelChoice:'heuristic'}, true)]) {
     const values = Array.from(html.matchAll(/<option value="([^"]+)"/g), match => match[1]);
-    assert.deepEqual(values, ['random', ...active]);
+    assert.equal(values[0], 'random');
+    assert.deepEqual(values.slice(1).sort(), [...active].sort());
     assert.match(html, /<option value="random"[^>]* selected>/);
   }
-  assert.deepEqual(MODEL_CATALOG.map(model => model.id), active);
-  for (const [index, id] of active.entries()) {
-    assert.deepEqual(randomSeatModels(() => (index + 0.5) / active.length), Array(5).fill(id));
-    assert.deepEqual(modelsForChoice(id), Array(5).fill(id));
-  }
+  assert.deepEqual(MODEL_CATALOG.map(model => model.id).sort(), [...active].sort());
+  for (const id of active) assert.deepEqual(modelsForChoice(id), Array(5).fill(id));
+  const draws = [0, 0.5, 0.999999, 0.1, 0.7];
+  assert.deepEqual(randomSeatModels(() => draws.shift()), [v4[0], v4[1], v4[1], v4[0], v4[1]]);
   for (const id of retired) {
     assert.throws(() => modelsForChoice(id));
     assert.notEqual(modelLabel(id), '알 수 없는 모델');

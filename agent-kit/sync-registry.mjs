@@ -10,7 +10,9 @@ import {modelFactorySource} from './model-factory.mjs';
 // recreate an instance without replaying a whole auction and hand.
 const observationOnly = new Set([
   '8970a511ce9cf2470ff5d11f7b2e31d2a390bc446ff05f4fd11e887ac4460f59',
-  '8b4490a4b161f9afc275c84689db43b3fb8a6c575e0058ed5c4ac3487203fc20'
+  '8b4490a4b161f9afc275c84689db43b3fb8a6c575e0058ed5c4ac3487203fc20',
+  '2ccbc7575936828b9033f9f3c24e9895feb26de5c7d379896019009ad3615d88',
+  'f8e1d335fd955312e8fff7883b72d2919e8512ae6c9480e7e97ba8ea70f55945'
 ]);
 
 // Compile reviewed local modules into static imports for both Pages and the Edge bundle.
