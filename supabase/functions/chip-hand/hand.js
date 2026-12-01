@@ -153,7 +153,7 @@ function present(row, id, now) {
     account && (!state.bots[i] || row.settled) && Number.isSafeInteger(row.seatBalances?.[i]) ? row.seatBalances[i] : null);
   return {handId:row.hand, room:row.room, revision:row.revision, seat, game, bots:state.bots,
     ...(state.series ? {series:state.series} : {}),
-    names:state.names.map((_, i) => nameAt(row, i)), seatBalances, models:state.models, firstSeat:state.firstSeat, pace:normalizeGameSpeed(state.pace),
+    names:state.names.map((_, i) => nameAt(row, i)), seatBalances, models:state.models, firstSeat:round.firstSeat ?? state.firstSeat, pace:normalizeGameSpeed(state.pace),
     autoPlay:true, dueAt:revealing ? hold : deadline ?? state.dueAt, turnDeadline:deadline, serverNow:now, lastTimedAction:state.lastTimedAction ?? null,
     thinkingDeadline, seatTimeBanks, timeBankMs:state.thinkingTime ? THINKING_TIME_MS : 0,
     deltas, ...(owner >= 0 && deltas ? {myDelta:deltas[owner], mySettlementSeat:owner} : {}),

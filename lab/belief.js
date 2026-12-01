@@ -1,7 +1,7 @@
 // A proposal over whole deals. Voids/capacities prune draws; only an engine replay
 // that reconstructs the requesting seat's private and public history is accepted.
 import {applyAction, botObservation, createGame, DECK, leadSuit, mighty, pointsIn, sortHand} from '../engine.js';
-import {applyAction as applyTableAction} from '../table-deal.js';
+import {awardFinalTwenty} from '../table-deal.js';
 import {rngFor} from './game.js';
 
 const clone = value => structuredClone(value);
@@ -109,11 +109,11 @@ function reconstruct(v, draw, rng, withHistory) {
   }
   try {
     for (const [index, b] of v.bidHistory.entries()) {
-      // Older auctions can have passes or another bid after a 20. A history
-      // ending in a 20 uses the live table's immediate kitty transfer.
+      // An archived auction that ends on a suited 20 may have awarded it
+      // immediately. Preserve the actual bid history when replaying that award.
       const endsAtTwenty = b.points === 20 && index === v.bidHistory.length - 1;
       step(b.seat,b.pass ? {type:'pass'} : {type:'bid',points:b.points,suit:b.suit},
-        endsAtTwenty ? applyTableAction : applyAction);
+        endsAtTwenty ? awardFinalTwenty : applyAction);
       if (b.name !== undefined) state.bidHistory.at(-1).name = b.name;
     }
     step(v.declarer,{type:'discard',cards:buried,contract:v.bid});

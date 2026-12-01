@@ -54,7 +54,7 @@ export function legalActionsFromObservation(view) {
 export function createLiveEnv({seed, firstSeat = 0, rules = DEFAULT_RULES, maxRedeals = 100}) {
   let state, random;
   // G handles the table's opening-hand choice before calling S. Only the
-  // current bidder can request a redraw, so a prior bid of 20 takes priority.
+  // current bidder can request a redraw. Only 20 no trump preempts challengers.
   function advanceToPolicyTurn() {
     while (eligibleMisdealPoints(state, state.turn) !== null) {
       applyAction(state, state.turn, {type:'misdeal', dealNo:state.dealNo}, random);

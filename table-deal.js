@@ -22,8 +22,12 @@ export function misdealPoints(hand) {
   return pointsIn(hand) - Number(hand.includes('SA')) - Number(hand.includes('JK'));
 }
 
+function isMaximumBid(bid) {
+  return bid?.points === 20 && bid.suit === 'N';
+}
+
 export function eligibleMisdealPoints(state, seat) {
-  if (state.phase !== 'bid' || state.bid?.points === 20 || seat !== state.turn ||
+  if (state.phase !== 'bid' || isMaximumBid(state.bid) || seat !== state.turn ||
       state.bidHistory.some(entry => entry.seat === seat)) return null;
   const points = misdealPoints(state.hands[seat]);
   return points <= 0 ? points : null;
@@ -34,6 +38,17 @@ export function createGame(options = {}) {
   return Object.assign(deal({...options, random}), {misdealCount:0, scoringVersion:TABLE_SCORING_VERSION});
 }
 
+// Archived auctions can end on a suited 20. Preserve the actual passes while
+// using the normal bid validation, contract award and kitty transfer.
+export function awardFinalTwenty(state, seat, action) {
+  if (state.phase !== 'bid' || action?.type !== 'bid' || action.points !== 20) {
+    throw new Error('입찰 중인 20점 공약만 확정할 수 있습니다.');
+  }
+  const closing = {...state, passed:state.passed.map((_, index) => index !== seat)};
+  applyEngineAction(closing, seat, action);
+  return Object.assign(state, closing, {passed:state.passed});
+}
+
 function applySingleAction(state, seat, action, randomSource) {
   if (action?.type === 'misdeal') {
     const points = eligibleMisdealPoints(state, seat);
@@ -41,19 +56,19 @@ function applySingleAction(state, seat, action, randomSource) {
       throw new Error('현재 손패에서는 딜미스를 선택할 수 없습니다.');
     }
     const lastMisdeal = {dealNo:state.dealNo, seat, hand:[...state.hands[seat]], points};
-    const next = deal({firstSeat:state.firstSeat, rules:state.rules ?? project(state, seat).rules, random:dealRandom(randomSource)});
+    const next = deal({firstSeat:seat, rules:state.rules ?? project(state, seat).rules, random:dealRandom(randomSource)});
+    // The engine returns the packets in shuffle order. Deliver the first
+    // packet to the player who called the misdeal, then continue clockwise.
+    const packets = next.hands;
+    next.hands = packets.map((_, receivingSeat) => packets.at(receivingSeat - seat));
     return Object.assign(state, next, {dealNo:state.dealNo + 1, misdealCount:(state.misdealCount ?? 0) + 1,
       scoringVersion:roundScoringVersion(state), redealReason:'misdeal', lastMisdeal});
   }
   if (state.settingAwaitingFriend && state.trick.length === 4) {
     return finishSettingFriendTrick(state, seat, action);
   }
-  if (state.phase === 'bid' && action?.type === 'bid' && action.points === 20) {
-    // At a live table a maximum bid has no challengers. Use the engine’s
-    // normal award and kitty transfer, then preserve the seats' actual passes.
-    const closing = {...state, passed:state.passed.map((_, index) => index !== seat)};
-    applyEngineAction(closing, seat, action);
-    return Object.assign(state, closing, {passed:state.passed});
+  if (state.phase === 'bid' && action?.type === 'bid' && isMaximumBid(action)) {
+    return awardFinalTwenty(state, seat, action);
   }
   if (state.phase !== 'bid' || state.bid || action?.type !== 'pass') {
     return applyEngineAction(state, seat, action);

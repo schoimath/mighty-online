@@ -32,11 +32,18 @@ test('a seeded training episode replays exactly on the room engine, including ze
   assert.ok(Math.abs(liveUtility(own,'balanced') - (.7 * own.win + .3 * own.settlement / 640)) < 1e-12);
 });
 
-test('G gives a seat behind a 19 its redraw, but never checks that seat after a 20', () => {
-  for (const suit of ['H','N']) {
+test('G offers a redraw after a suited 20 and closes immediately on 20 no trump', () => {
+  for (const suit of ['S','H','D','C','N']) {
     const env = createLiveEnv({seed:698});
     assert.equal(misdealPoints(env.observe(1).hand), -1);
     env.step({type:'bid', suit, points:20});
+    if (suit !== 'N') {
+      assert.equal(env.misdealCount, 1);
+      assert.equal(env.turn, 1);
+      assert.equal(env.contract, null);
+      assert.equal(env.allPassRedeals, 0);
+      continue;
+    }
     const declarer = env.observe(0);
     assert.equal(declarer.phase, 'discard');
     assert.equal(declarer.hand.length, 13);
@@ -47,7 +54,7 @@ test('G gives a seat behind a 19 its redraw, but never checks that seat after a 
   lower.step({type:'bid', suit:'H', points:19});
   assert.ok(lower.misdealCount > 0);
   assert.equal(lower.allPassRedeals, 0);
-  assert.equal(lower.turn, 0);
+  assert.equal(lower.turn, 1);
 });
 
 test('live environment gives detached player views, exact legal masks and a resettable seed', () => {

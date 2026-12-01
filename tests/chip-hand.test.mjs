@@ -211,16 +211,20 @@ test('concurrent chip misdeal requests replace only the deal and never settle or
   }
   assert.equal(next.turnDeadline,null);
   assert.equal(next.dueAt,until);
-  await assert.rejects(t.call(host,'act',{revision:next.revision,action:{type:'pass'}},until-1), {status:409});
+  await assert.rejects(t.call(guest,'act',{revision:next.revision,action:{type:'pass'}},until-1), {status:409});
   const open = await t.call(host,'view',{},until);
   assert.equal(open.revision,next.revision);
-  assert.equal(open.game.turn,0);
+  assert.equal(open.game.turn,1);
+  assert.equal(open.firstSeat,1);
   assert.equal(open.game.hand.length,10);
   assert.deepEqual(open.game.hand,t.row().state.round.hands[0]);
   assert.equal(open.game.lastMisdeal,undefined);
   assert.equal(open.publicGame.lastMisdeal,undefined);
-  assert.equal(open.game.choices.canPass,true);
-  assert.equal(open.turnDeadline,until+190_000);
+  assert.equal(open.game.choices.canPass,false);
+  assert.equal((await t.call(guest,'view',{},until)).game.choices.canPass,true);
+  assert.equal((await t.call(null,'watch',{},until)).firstSeat,1);
+  assert.equal(open.turnDeadline,until+189_500);
+  assert.equal(open.seatTimeBanks[1],179_500);
   assert.equal(open.seatTimeBanks[0],180_000);
   assert.equal(t.charges(),0);
 });
@@ -247,6 +251,49 @@ test('a previously accepted announcement survives a scoring update while new req
   assert.equal(next.game.choices.misdeal,undefined);
   await assert.rejects(t.call(host,'act',{revision:next.revision,action:{type:'misdeal',dealNo:2}},until),/딜미스/);
   assert.equal(t.row().revision,next.revision);
+});
+
+test('successive chip misdeals give the first packet and first bid to the latest claimant', async test => {
+  const seats = [host,guest,other,crypto.randomUUID(),crypto.randomUUID()];
+  const spec = {...game,seats,series:{roundNumber:4,roundLimit:10}};
+  const t = table(createGame({random:rngFor(348)}));
+  for (const id of seats) await t.call(id,'ready',spec);
+  await t.call(host,'start',spec);
+  let stream;
+  test.mock.method(globalThis.crypto,'getRandomValues',buffer => {
+    buffer[0] = Math.floor(stream()*2**32);
+    return buffer;
+  });
+  let time = at;
+  for (const [claimant,seed] of [[1,348],[2,42]]) {
+    const bidder = seats[claimant-1], actor = seats[claimant];
+    await t.call(bidder,'act',{revision:t.row().revision,action:{type:'bid',points:20,suit:'H'}},time);
+    const before = await t.call(actor,'view',{},time);
+    assert.equal(before.game.choices.misdeal,true);
+    stream = rngFor(seed);
+    const next = await t.call(actor,'act',{revision:before.revision,action:{type:'misdeal',dealNo:before.game.dealNo}},time+400);
+    assert.deepEqual(next.game.lastMisdeal.hand,before.game.hand);
+    assert.equal(next.game.lastMisdeal.seat,claimant);
+    assert.equal(next.turnDeadline,null);
+    time += 400+MISDEAL_REVEAL_MS;
+    const publicAfter = await t.call(null,'watch',{},time);
+    assert.equal(publicAfter.firstSeat,claimant);
+    assert.equal(publicAfter.game.turn,claimant);
+    assert.equal(publicAfter.game.dealNo,claimant+1);
+    assert.equal(publicAfter.game.bid,null);
+    assert.deepEqual(publicAfter.game.bidHistory,[]);
+    assert.deepEqual(publicAfter.game.hand,[]);
+    assert.deepEqual(publicAfter.series,spec.series);
+    const packets = createGame({random:rngFor(seed)}).hands;
+    for (let offset = 0; offset < 5; offset++) {
+      const seat = (claimant+offset)%5;
+      const own = await t.call(seats[seat],'view',{},time);
+      assert.equal(own.firstSeat,claimant);
+      assert.deepEqual(own.game.hand,packets[offset]);
+      assert.equal(own.game.choices.canPass,seat === claimant);
+    }
+    assert.equal(t.charges(),0);
+  }
 });
 
 test('a timed-out chip decision or a departing player can be handled by the assigned AI', async () => {
@@ -292,21 +339,105 @@ test('an unattended chip table waits for the misdeal announcement before continu
   assert.ok((await t.call(null,'tick',{},until)).revision>left.revision);
 });
 
-test('a first-seat twenty closes a chip auction before the weak guest can request a redraw', async () => {
-  for (const suit of ['H','N']) {
+test('a guest behind suited twenty may bid no-trump twenty, pass, or claim an eligible misdeal', async () => {
+  for (const action of [{type:'bid',suit:'N',points:20},{type:'pass'},{type:'misdeal',dealNo:1}]) {
     const t = table(createGame({random:rngFor(348)}));
     for (const id of [host,guest]) await t.call(id,'ready',game);
-    const opening = await t.call(host,'start',game);
-    const won = await t.call(host,'act',{revision:opening.revision,action:{type:'bid',points:20,suit}});
-    assert.equal(won.game.declarer,0);
-    assert.equal(won.game.phase,'discard');
-    assert.equal(won.game.hand.length,13);
-    const guestView = await t.call(guest,'view');
-    assert.ok(!guestView.game.choices.misdeal);
-    await assert.rejects(t.call(guest,'act',{revision:won.revision,
-      action:{type:'misdeal',dealNo:won.game.dealNo}}));
-    assert.equal(t.row().revision,won.revision);
+    await t.call(host,'start',game);
+    const offer = await t.call(host,'act',{revision:0,action:{type:'bid',points:20,suit:'S'}},at+1000);
+    const guestView = (await t.call(guest,'view',{},at+1000)).game;
+    assert.equal(offer.game.hand.length,10);
+    assert.equal(guestView.turn,1);
+    assert.deepEqual(guestView.choices.bids,[{points:20,suit:'N'}]);
+    assert.equal(guestView.choices.canPass,true);
+    assert.equal(guestView.choices.misdeal,true);
+    assert.equal(guestView.misdealPoints,0);
+    assert.equal((await t.call(null,'watch',{},at+1000)).game.choices.misdeal,undefined);
+    for (const illegal of [{type:'bid',points:20,suit:'H'},{type:'bid',points:19,suit:'N'}]) {
+      await assert.rejects(t.call(guest,'act',{revision:offer.revision,action:illegal},at+1000));
+      assert.equal(t.row().revision,offer.revision);
+    }
+    const next = await t.call(guest,'act',{revision:offer.revision,action},at+2000);
+    assert.equal(next.revision,offer.revision+1);
+    if (action.type === 'bid') {
+      assert.equal(next.game.declarer,1);
+      assert.equal(next.game.phase,'discard');
+      assert.equal(next.game.hand.length,13);
+      assert.deepEqual(next.game.bid,{seat:1,points:20,suit:'N'});
+      assert.deepEqual(next.game.bidHistory.map(b => b.seat),[0,1]);
+    } else if (action.type === 'pass') {
+      assert.equal(next.game.turn,2);
+      assert.equal(next.game.phase,'bid');
+      assert.deepEqual(next.game.bid,{seat:0,points:20,suit:'S'});
+      assert.ok(next.game.passed[1]);
+    } else {
+      assert.equal(next.game.dealNo,2);
+      assert.equal(next.game.declarer,null);
+      assert.equal(next.game.bid,null);
+      assert.deepEqual(next.game.lastMisdeal.hand,guestView.hand);
+    }
+    assert.equal(t.charges(),0);
   }
+});
+
+test('an opening no-trump twenty immediately picks up the kitty before a weak chip guest can act', async () => {
+  const t = table(createGame({random:rngFor(348)}));
+  for (const id of [host,guest]) await t.call(id,'ready',game);
+  await t.call(host,'start',game);
+  const won = await t.call(host,'act',{revision:0,action:{type:'bid',points:20,suit:'N'}});
+  assert.equal(won.game.declarer,0);
+  assert.equal(won.game.phase,'discard');
+  assert.equal(won.game.hand.length,13);
+  assert.equal(won.game.bidHistory.length,1);
+  assert.equal((await t.call(guest,'view')).game.choices.misdeal,undefined);
+  await assert.rejects(t.call(guest,'act',{revision:won.revision,action:{type:'misdeal',dealNo:1}}));
+  assert.equal(t.row().revision,won.revision);
+});
+
+test('an eligible chip guest assisted after timeout or replaced by AI can redeal behind suited twenty', async () => {
+  for (const replaced of [false,true]) {
+    const t = table(createGame({random:rngFor(348)}));
+    for (const id of [host,guest]) await t.call(id,'ready',game);
+    await t.call(host,'start',game);
+    await t.call(host,'act',{revision:0,action:{type:'bid',points:20,suit:'H'}});
+    const hand = (await t.call(guest,'view')).game.hand;
+    if (replaced) await t.call(guest,'leave');
+    const atTurn = t.row().state.dueAt;
+    const next = await t.call(null,'watch',{},atTurn);
+    assert.equal(next.game.dealNo,2);
+    assert.equal(next.game.lastMisdeal.seat,1);
+    assert.deepEqual(next.game.lastMisdeal.hand,hand);
+    assert.equal(next.bots[1],replaced);
+    const until = next.game.lastMisdeal.until;
+    const reopened = await t.call(null,'watch',{},until);
+    assert.equal(reopened.game.turn,1);
+    assert.equal(reopened.firstSeat,1);
+    if (replaced) {
+      assert.equal(reopened.turnDeadline,null);
+      assert.ok(reopened.dueAt>until);
+    } else {
+      assert.equal(reopened.turnDeadline,until+10_000);
+      assert.equal(reopened.seatTimeBanks[1],0);
+    }
+    assert.equal(t.charges(),0);
+  }
+});
+
+test('four actual AI passes award the original suited twenty once and keep the published bid history', async () => {
+  const t = table(createGame({random:rngFor(42)})), spec = {...game,seats:[host,null,null,null,null]};
+  await t.call(host,'ready',spec);
+  await t.call(host,'start',spec);
+  const offer = await t.call(host,'act',{revision:0,action:{type:'bid',points:20,suit:'D'}});
+  assert.equal(offer.game.phase,'bid');
+  for (let seat = 1; seat <= 4; seat++) {
+    assert.equal(t.row().state.round.turn,seat);
+    await t.call(null,'watch',{},t.row().state.dueAt);
+  }
+  const won = (await t.call(host,'view')).game;
+  assert.equal(won.phase,'discard');
+  assert.equal(won.declarer,0);
+  assert.equal(won.hand.length,13);
+  assert.deepEqual(won.bidHistory.map(b=>[b.seat,b.pass ?? false]),[[0,false],[1,true],[2,true],[3,true],[4,true]]);
 });
 
 test('a chip hand commits burial and friend once and only publishes the finished call', async () => {

@@ -87,7 +87,9 @@ test('eligible humans pass in one action or request a new deal without scoring a
   assert.equal(replacement.game.lastMisdeal, undefined);
   assert.equal(replacement.game.hand.length, 10);
   assert.equal(replacement.turnDeadline, Date.now() + 190_000);
-  assert.equal(replacement.game.turn, 0);
+  assert.equal(replacement.game.turn, 4);
+  assert.equal(replacement.game.choices.canPass, false);
+  assert.equal(room.view(4).game.choices.canPass, true);
   assert.equal(replacement.game.dealNo, 2);
   assert.equal(replacement.scoreboard.rounds, 0);
   assert.ok(replacement.scoreboard.members.every(member => member.total === 0));
