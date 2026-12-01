@@ -1,10 +1,10 @@
-import agents, {factories} from '../agent-kit/registry.js?v=1.2.20261202014828';
-import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.2.20261202014828';
-import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.2.20261202014828';
-import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.2.20261202014828';
-import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.2.20261202014828';
+import agents, {factories} from '../agent-kit/registry.js?v=1.2.20261202021008';
+import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.2.20261202021008';
+import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.2.20261202021008';
+import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.2.20261202021008';
+import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.2.20261202021008';
 import {rngFor} from './game.js';
-import {contractSearchAction} from './contract-search.js?v=1.2.20261202014828';
+import {contractSearchAction} from './contract-search.js?v=1.2.20261202021008';
 import {replayBalancedMemory, balancedTurn} from './table-memory.js';
 
 // Existing hand manifests keep the model that was assigned at the deal.

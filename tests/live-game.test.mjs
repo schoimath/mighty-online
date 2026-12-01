@@ -11,7 +11,7 @@ test('a seeded training episode replays exactly on the room engine, including ze
   const ids = ['random','conservative','heuristic','aggressive','random'];
   const policies = ids.map(id => (view,rng) => view.phase === 'bid' && view.dealNo === 1
     ? {type:'pass'} : ruleAction(id, view, rng));
-  const options = {seed: 32, firstSeat: 3, policies, record: true};
+  const options = {seed: 18, firstSeat: 3, policies, record: true};
   const game = playLiveEpisode(options);
   assert.deepEqual(game, playLiveEpisode(options));
   assert.ok(game.misdealCount >= 2);
@@ -35,7 +35,7 @@ test('a seeded training episode replays exactly on the room engine, including ze
 test('G gives a seat behind a 19 its redraw, but never checks that seat after a 20', () => {
   for (const suit of ['H','N']) {
     const env = createLiveEnv({seed:698});
-    assert.equal(misdealPoints(env.observe(1).hand), 0);
+    assert.equal(misdealPoints(env.observe(1).hand), -1);
     env.step({type:'bid', suit, points:20});
     const declarer = env.observe(0);
     assert.equal(declarer.phase, 'discard');

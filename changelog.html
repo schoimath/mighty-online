@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f7f2">
   <title>업데이트 내역 · Mighty Club</title>
-  <link rel="stylesheet" href="./style.css?v=1.2.20261202014828">
+  <link rel="stylesheet" href="./style.css?v=1.2.20261202021008">
 </head>
 <body>
   <header class="site-header"><div class="header-inner">
@@ -14,12 +14,19 @@
   </div></header>
   <main class="release-history">
     <h1>업데이트 내역</h1>
+    <article class="release-entry">
+      <div class="release-meta"><strong>v1.2</strong><time datetime="2026-12-02">2026.12.02</time></div>
+      <h2>딜미스 점수 기준 정정</h2>
+      <ul>
+        <li>공약 전 마이티인 ♠A는 0점, 조커는 −1점입니다. ♦A를 포함한 나머지 10·J·Q·K·A는 각 +1점, 2~9는 0점입니다. ♠A와 ♦A에 2~9만 여덟 장 있으면 손패는 +1점입니다.</li>
+        <li>딜미스를 선언할 때 공개하는 기존 손패 아래에 그 패의 점수를 함께 표시합니다. 경매 중에는 선택한 기루다를 기준으로 ‘예상 마이티’를 표시합니다.</li>
+      </ul>
+    </article>
     <article id="v1-2" class="release-entry">
       <div class="release-meta"><strong>v1.2</strong><time datetime="2026-12-02">2026.12.02</time></div>
       <h2>경매에서 딜미스 선언</h2>
       <ul>
-        <li>처음 받은 열 장에서 스페이드 A는 −1점, 나머지 점수 카드(10·J·Q·K·A)는 각 1점, 조커와 그 밖의 카드는 0점으로 셉니다.</li>
-        <li>합계가 0점 이하면 자신의 첫 입찰 차례에 <strong>공약 · 패스 · 딜미스</strong> 중 하나를 고를 수 있습니다. 앞사람이 20점을 부르면 그 자리에서 경매가 끝납니다.</li>
+        <li>처음 받은 열 장의 딜미스 점수가 0점 이하면 자신의 첫 입찰 차례에 <strong>공약 · 패스 · 딜미스</strong> 중 하나를 고를 수 있습니다. 앞사람이 20점을 부르면 그 자리에서 경매가 끝납니다.</li>
         <li>딜미스를 선언하면 별명과 손패 열 장이 관전자를 포함한 모두에게 3초간 보입니다. 이어서 같은 판에서 새 패를 나누고 원래 첫 입찰자부터 경매를 다시 시작합니다. 칩과 완료 판 수는 그대로이며, 공개 시간 동안 생각 시간도 멈춥니다.</li>
       </ul>
     </article>

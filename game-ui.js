@@ -22,7 +22,7 @@ const TRICK_HOLD_MS = 810;
 const COLLECT_MS = 390;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const phoneLayout = window.matchMedia("(max-width: 729px), (pointer: coarse) and (orientation: landscape) and (max-height: 540px)");
-const mightyBadge = '<b class="g-mighty-tag" aria-hidden="true">마이티</b>';
+const mightyBadge = (preview = false) => '<b class="g-mighty-tag" aria-hidden="true">' + (preview ? "예상 마이티" : "마이티") + '</b>';
 const jokerCallBadge = '<b class="g-joker-call-tag" aria-hidden="true">조커콜</b>';
 
 function motionEnabled() {
@@ -380,7 +380,7 @@ function renderTrick(ui, nameAt) {
       felt.querySelector(".g-call-announcement").textContent = label;
     } else if (isMighty) {
       effect = " g-mighty-play";
-      badge = mightyBadge;
+      badge = mightyBadge();
     } else if (freeJoker) {
       effect = " g-joker-play";
       badge = '<b class="g-joker-tag" aria-hidden="true">조커</b>';
@@ -479,10 +479,11 @@ function renderHand(ui, newDeal) {
   const arrivals = [];
   for (const [i, card] of orderedHand.entries()) {
     const isMighty = card === mightyCard;
+    const previewMighty = isMighty && view.phase === "bid";
     const isJokerCall = card === jokerCallCard && !view.jokerPlayed;
     const isIncoming = incoming.has(card);
     let label = cardName(card);
-    if (isMighty) label += " · 마이티";
+    if (isMighty) label += previewMighty ? " · 예상 마이티" : " · 마이티";
     if (isJokerCall) label += " · 조커콜 카드";
     if ((isMighty || isJokerCall) && (view.phase === "bid" || view.phase === "discard")) label += " (현재 기루다 기준)";
     if (isIncoming) label += " · 바닥에서 받은 패";
@@ -497,12 +498,14 @@ function renderHand(ui, newDeal) {
       if (newDeal || view.phase === "discard") arrivals.push(el);
     }
     if (!el.firstElementChild || el.classList.contains("g-hand-mighty") !== isMighty ||
+        el.classList.contains("g-mighty-preview") !== previewMighty ||
         el.classList.contains("g-hand-joker-call") !== isJokerCall ||
         el.classList.contains("g-hand-incoming") !== isIncoming) {
       el.classList.toggle("g-hand-mighty", isMighty);
+      el.classList.toggle("g-mighty-preview", previewMighty);
       el.classList.toggle("g-hand-joker-call", isJokerCall);
       el.classList.toggle("g-hand-incoming", isIncoming);
-      const badge = isMighty ? mightyBadge : isJokerCall ? jokerCallBadge : "";
+      const badge = isMighty ? mightyBadge(previewMighty) : isJokerCall ? jokerCallBadge : "";
       el.innerHTML = cardFace(card) + badge +
         (isIncoming ? '<b class="g-incoming-tag" aria-hidden="true">바닥</b>' : "");
     }
@@ -928,7 +931,6 @@ function tableNotice(view, ui) {
   if (view.claimPending) return "세팅 판정 중입니다.";
   if (ui.claimSubmitting) return "세팅을 정산하고 있습니다.";
   if (view.settingAwaitingFriend) return "세팅 실패 · 초구 프렌드를 정하기 위해 첫 트릭을 진행합니다.";
-  if (view.phase === "bid" && view.redealReason === "misdeal" && !ui.misdealKey && !view.misdealRevealPending) return "딜미스 신청으로 모두 새 패를 받았습니다.";
   return "";
 }
 function mountTable(root) {
@@ -1412,8 +1414,9 @@ function holdMisdealReveal(ui, view) {
   ui.misdealKey = key;
   const banner = ui.root.querySelector(".g-misdeal-reveal");
   const name = event.name || nameAtSeat(ui, event.seat);
+  const score = String(event.points).replace(/^-/, "−");
   banner.innerHTML = `<h2 tabindex="-1"><bdi>${escapeHtml(name)}</bdi>님의 딜미스</h2><ol aria-label="공개한 손패 10장">${event.hand.map(card =>
-    `<li><span class="g-setting-card" role="img" aria-label="${cardName(card)}">${cardFace(card)}</span></li>`).join("")}</ol>`;
+    `<li><span class="g-setting-card" role="img" aria-label="${cardName(card)}">${cardFace(card)}</span></li>`).join("")}</ol><p>딜미스 점수 <strong>${escapeHtml(score)}점</strong></p>`;
   banner.hidden = false;
   ui.root.firstElementChild.setAttribute("data-misdeal-reveal", "");
   if (ui.root.querySelector(".g-hand").contains(document.activeElement)) banner.firstElementChild.focus({preventScroll:true});
@@ -1543,7 +1546,7 @@ export function rulesContent(rules = DEFAULT_RULES, scoringVersion = TABLE_SCORI
   const firstFriend = rules.allowFirstFriend ? " 첫 트릭의 승자를 초구 프렌드로 지정할 수도 있습니다." : "";
   const jokerCallFrom = rules.allowFirstJokerCall ? "첫 트릭부터" : "두 번째 트릭부터";
   const hasStandings = scoringVersion !== 'ten-base-v1';
-  const opening = hasStandings ? "<h3>딜미스</h3><p>처음 받은 10장에서 스페이드 A(마이티)는 −1점, 나머지 10·J·Q·K·A는 각 1점, 조커와 그 밖의 카드는 0점입니다. 합계가 0점 이하면 자신의 첫 입찰 차례에 공약·패스 옆에 딜미스 버튼이 표시됩니다. 딜미스를 선언하면 관전자를 포함한 테이블 전체에 내 이름과 손패 10장이 3초간 공개됩니다. 이어서 전원이 새 패를 받고 같은 첫 입찰자부터 다시 시작합니다.</p>" : "";
+  const opening = hasStandings ? "<h3>딜미스</h3><p>처음 받은 10장에서 <strong>♠A(공약 전 마이티)는 0점, 조커는 −1점</strong>입니다. ♦A를 포함한 나머지 10·J·Q·K·A는 각 +1점, 2~9는 0점입니다. ♠A와 ♦A에 2~9만 여덟 장 있으면 합계는 +1점입니다.</p><p>합계가 0점 이하면 자신의 첫 입찰 차례에 공약·패스 옆에 딜미스 버튼이 표시됩니다. 딜미스를 선언하면 내 이름과 손패 10장, 딜미스 점수가 관전자까지 모두에게 3초간 보입니다. 이어서 전원이 새 패를 받고 같은 첫 입찰자부터 다시 시작합니다.</p>" : "";
   const contractRule = hasContractReward(scoringVersion)
     ? "여당이 공약에 성공하면 기본점수는 2 × (최종 공약 − 13) + (여당 득점 − 최종 공약)입니다. 실패하면 모자란 점수만큼 잃습니다. 15점 공약에서 17점이면 +6점, 14점이면 −1점입니다."
     : "이 방에서는 최종 공약에서 10을 뺀 값을 한 몫으로 정해 성공하면 더하고 실패하면 뺍니다.";

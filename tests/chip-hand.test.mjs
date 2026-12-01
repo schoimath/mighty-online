@@ -149,13 +149,14 @@ test('successive room hosts keep public projections, immutable wallets and only 
 });
 
 test('a weak chip seat may bid or pass directly on the ordinary auction turn', async () => {
-  // Seed 86 puts SA and SJ in the guest's otherwise scoreless opening hand.
+  // The guest's Joker cancels the diamond ace.
   for (const action of [{type:'bid',points:15,suit:'D'}, {type:'pass'}]) {
-    const t = table(createGame({random:rngFor(86)})), spec = {...game, models:Array(5).fill('recurrent_balanced')};
+    const t = table(createGame({random:rngFor(348)})), spec = {...game, models:Array(5).fill('recurrent_balanced')};
     for (const id of [host,guest]) await t.call(id,'ready',spec);
     await t.call(host,'start',spec);
     await t.call(host,'act',{revision:0,action:{type:'bid',points:14,suit:'H'}},at+1000);
     const prompt = await t.call(guest,'view',{},at+1000);
+    assert.ok(prompt.game.hand.includes('DA') && prompt.game.hand.includes('JK') && !prompt.game.hand.includes('SA'));
     assert.equal(prompt.game.choices.misdeal,true);
     assert.equal(prompt.game.misdealPoints,0);
     assert.ok(prompt.game.choices.canPass && prompt.game.choices.bids.length);
@@ -177,11 +178,13 @@ test('a weak chip seat may bid or pass directly on the ordinary auction turn', a
 });
 
 test('concurrent chip misdeal requests replace only the deal and never settle or advance the match', async () => {
-  const t = table(createGame({random:rngFor(86)})), spec = {...game,series:{roundNumber:4,roundLimit:10}};
+  const t = table(createGame({random:rngFor(5459)})), spec = {...game,series:{roundNumber:4,roundLimit:10}};
   for (const id of [host,guest]) await t.call(id,'ready',spec);
   await t.call(host,'start',spec);
   await t.call(host,'act',{revision:0,action:{type:'bid',points:14,suit:'H'}});
   const prompt = await t.call(guest,'view');
+  assert.ok(['SA','DA','JK'].every(card => prompt.game.hand.includes(card)));
+  assert.equal(prompt.game.misdealPoints,0);
   const request = {revision:prompt.revision,action:{type:'misdeal',dealNo:prompt.game.dealNo}};
   const redraw = () => t.call(guest,'act',request,at+500);
   t.beforeNextSave(redraw);
@@ -222,12 +225,38 @@ test('concurrent chip misdeal requests replace only the deal and never settle or
   assert.equal(t.charges(),0);
 });
 
+test('a previously accepted announcement survives a scoring update while new requests use the current hand', async () => {
+  const previous = createGame({random:rngFor(160)}).hands[0];
+  assert.ok(previous.includes('SA') && previous.includes('DA') && !previous.includes('JK'));
+  const until = at + MISDEAL_REVEAL_MS;
+  const event = {seat:0,dealNo:1,name:'방장',hand:previous,points:0,until};
+  // The old rules allowed SA and DA together. Seat zero's replacement has SA and S10 without a Joker.
+  const round = Object.assign(createGame({random:rngFor(10)}),
+    {dealNo:2,misdealCount:1,redealReason:'misdeal',lastMisdeal:event});
+  const t = table(round);
+  for (const id of [host,guest]) await t.call(id,'ready',game);
+  await t.call(host,'start',game);
+  for (const [id,op] of [[host,'view'],[null,'watch']]) {
+    const hold = await t.call(id,op,{},until-1);
+    assert.deepEqual(hold.game.lastMisdeal,event);
+    assert.deepEqual(hold.game.hand,[]);
+  }
+  const next = await t.call(host,'view',{},until);
+  assert.ok(next.game.hand.includes('SA') && next.game.hand.includes('S10') && !next.game.hand.includes('JK'));
+  assert.equal(next.game.lastMisdeal,undefined);
+  assert.equal(next.game.choices.misdeal,undefined);
+  await assert.rejects(t.call(host,'act',{revision:next.revision,action:{type:'misdeal',dealNo:2}},until),/딜미스/);
+  assert.equal(t.row().revision,next.revision);
+});
+
 test('a timed-out chip decision or a departing player can be handled by the assigned AI', async () => {
   for (const leaving of [false,true]) {
-    const t = table(createGame({random:rngFor(10)}));
+    const t = table(createGame({random:rngFor(1040)}));
     for (const id of [host,guest]) await t.call(id,'ready',game);
     const prompt = await t.call(host,'start',game);
     assert.equal(prompt.game.choices.misdeal,true);
+    assert.ok(prompt.game.hand.includes('JK') && !prompt.game.hand.includes('SA'));
+    assert.equal(prompt.game.misdealPoints,-1);
     if (leaving) await t.call(host,'leave');
     const after = await t.call(null,'watch',{},t.row().state.dueAt);
     assert.equal(after.game.dealNo,prompt.game.dealNo+1);
@@ -251,7 +280,7 @@ test('a timed-out chip decision or a departing player can be handled by the assi
 });
 
 test('an unattended chip table waits for the misdeal announcement before continuing its batch', async () => {
-  const t = table(createGame({random:rngFor(10)})), spec = {...game,seats:[host,null,null,null,null]};
+  const t = table(createGame({random:rngFor(1040)})), spec = {...game,seats:[host,null,null,null,null]};
   await t.call(host,'ready',spec);
   await t.call(host,'start',spec);
   const left = await t.call(host,'leave',{finishIfAlone:true},at+100);
@@ -265,7 +294,7 @@ test('an unattended chip table waits for the misdeal announcement before continu
 
 test('a first-seat twenty closes a chip auction before the weak guest can request a redraw', async () => {
   for (const suit of ['H','N']) {
-    const t = table(createGame({random:rngFor(86)}));
+    const t = table(createGame({random:rngFor(348)}));
     for (const id of [host,guest]) await t.call(id,'ready',game);
     const opening = await t.call(host,'start',game);
     const won = await t.call(host,'act',{revision:opening.revision,action:{type:'bid',points:20,suit}});

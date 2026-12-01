@@ -33,7 +33,7 @@ test('preparation decisions preserve the trained seat state through the pickup, 
 test('P history reconstructs the table models’ features throughout a deal for every friend call', () => {
   const calls = ['outside', 'own', 'buried', 'first', 'none'];
   for (const [seat, kind] of calls.entries()) {
-    const env = createLiveEnv({seed:101 + seat, firstSeat:seat});
+    const env = createLiveEnv({seed:105 + seat, firstSeat:seat});
     env.step({type:'bid', suit:'H', points:14});
     for (let i = 0; i < 4; i++) env.step({type:'pass'});
     const buried = env.observe(seat).hand.slice(0,3);

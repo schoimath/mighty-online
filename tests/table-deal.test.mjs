@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createGame as rawDeal, DECK, pointsIn} from '../engine.js';
+import {cardPoints, createGame as rawDeal, DECK, pointsIn} from '../engine.js';
 import {rngFor} from '../lab/game.js';
 import {applyAction, createGame, getSpectatorView, getTableBotObservation, getView, misdealPoints} from '../table-deal.js';
 import {LEGACY_TABLE_SCORING_VERSION, TABLE_SCORING_VERSION} from '../table-scoring.js';
@@ -62,16 +62,22 @@ test('discard choices are private and invalid combined preparations leave the or
 });
 
 test('misdeal points are separate from captured points and only offered privately on the first bid', () => {
+  assert.equal(misdealPoints(['SA']), 0);
+  assert.equal(misdealPoints(['JK']), -1);
+  for (const card of DECK.filter(card => card !== 'SA' && card !== 'JK')) {
+    const isPointRank = ['10','J','Q','K','A'].includes(card.slice(1));
+    assert.equal(misdealPoints([card]), Number(isPointRank), card);
+  }
   assert.equal(misdealPoints(['SA','JK','D2']), -1);
   assert.equal(misdealPoints(['SA','D10','JK']), 0);
-  assert.equal(misdealPoints(['DA','JK']), 1);
+  assert.equal(misdealPoints(['DA','JK']), 0);
   assert.equal(misdealPoints(['S10','HJ','DQ','CK','HA']), 5);
   assert.equal(pointsIn(['SA','D10','JK']), 2);
-  for (const [seat, seed] of [99,575,192,84,66].entries()) {
+  for (const [seat, [seed, points]] of [[99,0],[575,0],[192,0],[84,0],[66,-1]].entries()) {
     const game = createGame({firstSeat:seat, random:rngFor(seed)});
     assert.deepEqual(game.hands, rawDeal({random:rngFor(seed)}).hands);
     assert.equal(game.misdealCount, 0);
-    assert.equal(getView(game,seat).misdealPoints, 0);
+    assert.equal(getView(game,seat).misdealPoints, points);
     assert.equal(getTableBotObservation(game,seat).choices.misdeal, true);
     for (const viewer of [getSpectatorView(game), getView(game,(seat+1)%5)]) {
       assert.equal(viewer.misdealPoints, undefined);
@@ -84,8 +90,30 @@ test('misdeal points are separate from captured points and only offered privatel
   assert.deepEqual(game, before);
 });
 
+test('a pending spade bid never switches the ace used for misdeal eligibility', () => {
+  for (const [seed, honorsAndJoker, expectedPoints] of [
+    [132, ['DA'], 1], [1425, ['SA'], 0], [5915, ['DA','SA'], 1],
+    [5459, ['DA','JK','SA'], 0], [8556, ['DA','DQ','JK'], 1], [2565, ['DA','DQ','JK','SA'], 1]
+  ]) {
+    const game = createGame({random:rngFor(seed)});
+    applyAction(game, 0, {type:'bid', points:14, suit:'S'});
+    const next = getView(game, 1);
+    assert.deepEqual(next.hand.filter(card => cardPoints(card) || card === 'JK').sort(), honorsAndJoker);
+    assert.equal(misdealPoints(next.hand), expectedPoints);
+    const declare = () => applyAction(game, 1, {type:'misdeal', dealNo:game.dealNo}, rngFor(0));
+    if (expectedPoints > 0) {
+      assert.equal(next.choices.misdeal, undefined);
+      assert.throws(declare, /딜미스/);
+    } else {
+      assert.equal(next.choices.misdeal, true);
+      declare();
+      assert.equal(getSpectatorView(game).lastMisdeal.points, expectedPoints);
+    }
+  }
+});
+
 test('eligible players bid directly, preserving the other players’ first-turn choices', () => {
-  const game = createGame({firstSeat:2,random:rngFor(465)});
+  const game = createGame({firstSeat:2,random:rngFor(30579)});
   const hands = structuredClone(game.hands);
   for (const invalid of [{redeal:false,dealNo:1}, {}, {dealNo:2}]) {
     assert.throws(() => applyAction(game,2,{type:'misdeal',...invalid}));
@@ -111,7 +139,7 @@ test('eligible players bid directly, preserving the other players’ first-turn 
 });
 
 test('a declaration replaces every hand and the kitty, erases earlier bids, and keeps the opening seat', () => {
-  const game = createGame({firstSeat:2,random:rngFor(465), rules:{minBid:16}});
+  const game = createGame({firstSeat:2,random:rngFor(30579), rules:{minBid:16}});
   applyAction(game,2,{type:'bid',points:16,suit:'H'});
   pass(game);
   const declared = [...game.hands[4]];
@@ -139,7 +167,7 @@ test('a declaration replaces every hand and the kitty, erases earlier bids, and 
 
 test('a 20 bid ends the auction before the next player can claim a misdeal, while 19 leaves their option open', () => {
   for (const suit of ['H','N']) {
-    const game = createGame({firstSeat:1,random:rngFor(465)}), kitty = [...game.kitty];
+    const game = createGame({firstSeat:1,random:rngFor(30579)}), kitty = [...game.kitty];
     applyAction(game,1,{type:'bid',points:20,suit});
     assert.deepEqual([game.phase, game.declarer, game.turn, game.hands[1].length], ['discard',1,1,13]);
     assert.deepEqual(game.knownKitty, kitty);
@@ -148,7 +176,7 @@ test('a 20 bid ends the auction before the next player can claim a misdeal, whil
     assert.equal(getView(game,2).choices.misdeal, undefined);
     assert.throws(() => applyAction(game,2,{type:'misdeal',dealNo:1}));
   }
-  const game = createGame({firstSeat:1,random:rngFor(465)});
+  const game = createGame({firstSeat:1,random:rngFor(30579)});
   applyAction(game,1,{type:'bid',points:19,suit:'H'});
   assert.equal(getView(game,2).choices.misdeal, true);
   // A still-open 20 from an older server does not grant new redraw rights.

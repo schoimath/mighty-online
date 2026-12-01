@@ -47,7 +47,7 @@ function fullRoom() {
 
 test('eligible humans pass in one action or request a new deal without scoring a hand', t => {
   t.mock.timers.enable({apis:['Date'], now:1000});
-  const room = fullRoom(), rng = rngFor(465);
+  const room = fullRoom(), rng = rngFor(69248);
   const shuffle = t.mock.method(globalThis.crypto, 'getRandomValues', buffer => {
     buffer[0] = Math.floor(rng() * 2 ** 32);
     return buffer;
@@ -57,6 +57,7 @@ test('eligible humans pass in one action or request a new deal without scoring a
   room.act(0, room.revision, {type:'bid',points:14,suit:'H'});
   room.act(1, room.revision, {type:'pass'});
   const opening = room.view(2);
+  assert.ok(opening.game.hand.includes('SK') && opening.game.hand.includes('JK'));
   assert.equal(opening.game.choices.misdeal, true);
   t.mock.timers.tick(183_000);
   room.act(2, opening.revision, {type:'pass'});
@@ -64,6 +65,7 @@ test('eligible humans pass in one action or request a new deal without scoring a
   assert.throws(() => room.act(2,opening.revision,{type:'misdeal',dealNo:1}));
   room.act(3, room.revision, {type:'pass'});
   const decision = room.view(4);
+  assert.ok(decision.game.hand.includes('SA') && !decision.game.hand.includes('JK'));
   assert.equal(decision.game.choices.misdeal, true);
   room.act(4, decision.revision, {type:'misdeal',dealNo:1});
   for (let seat = 0; seat < 5; seat++) {
@@ -96,7 +98,7 @@ test('eligible humans pass in one action or request a new deal without scoring a
 test('an expired eligible human turn redeals through normal assistance and keeps the seat human', t => {
   t.mock.timers.enable({apis:['Date'],now:1000});
   const room = new HostSession('연습', undefined, Array(5).fill('heuristic'));
-  const rng = rngFor(14);
+  const rng = rngFor(1040);
   t.mock.method(globalThis.crypto, 'getRandomValues', buffer => {
     buffer[0] = Math.floor(rng() * 2 ** 32);
     return buffer;
@@ -114,11 +116,13 @@ test('an expired eligible human turn redeals through normal assistance and keeps
   assert.equal(view.players[0].bot, false);
 });
 
-test('a public chip checkpoint releases a masked redeal exactly once at the same server revision', () => {
-  const room = new HostSession('방장'), state = createGame({random:rngFor(14)});
+test('a public chip checkpoint preserves a previously accepted misdeal until it releases the new cards', () => {
+  const room = new HostSession('방장'), state = createGame({random:rngFor(160)});
+  // This announcement was committed under the previous scoring (SA -1, DA +1).
+  assert.ok(state.hands[0].includes('SA') && state.hands[0].includes('DA') && !state.hands[0].includes('JK'));
   const game = {...getSpectatorView(state), dealNo:2}, packet = {handId:'draw',revision:1,bots:[false,true,true,true,true]};
   const masked = {...packet,publicGame:{...game,turn:null,misdealRevealPending:true,
-    lastMisdeal:{dealNo:1,seat:0,hand:[...state.hands[0]],points:-1,name:'방장',until:3000}}};
+    lastMisdeal:{dealNo:1,seat:0,hand:[...state.hands[0]],points:0,name:'방장',until:3000}}};
   room.startChipHand(masked);
   const successor = HostSession.restore(room.handoffState());
   assert.deepEqual(successor.hostView().game.lastMisdeal, masked.publicGame.lastMisdeal);

@@ -1,4 +1,4 @@
-import {applyAction as applyEngineAction, botObservation, cardPoints, createGame as deal, getView as project, mighty} from './engine.js';
+import {applyAction as applyEngineAction, botObservation, createGame as deal, getView as project, pointsIn} from './engine.js';
 import {canDeclareSetting, finishSettingFriendTrick} from './table-setting.js';
 import {roundScoringVersion, TABLE_SCORING_VERSION} from './table-scoring.js';
 import {withJokerStatus} from './table-joker.js';
@@ -18,8 +18,8 @@ function dealRandom(random) {
 }
 
 export function misdealPoints(hand) {
-  // Trump has not been named yet. The spade ace counts as -1 instead of +1.
-  return hand.reduce((total, card) => total + (card === mighty(null) ? -1 : cardPoints(card)), 0);
+  // During bidding the spade ace counts as zero and the Joker as minus one.
+  return pointsIn(hand) - Number(hand.includes('SA')) - Number(hand.includes('JK'));
 }
 
 export function eligibleMisdealPoints(state, seat) {
