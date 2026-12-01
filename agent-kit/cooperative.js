@@ -1,6 +1,6 @@
 import {botDecision, policyPlay} from '../engine.js';
 import {protectPartner} from '../lab/partnership-policy.js';
-import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from '../lab/table-strategy.js?v=1.1.20261202004918';
+import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from '../lab/table-strategy.js?v=1.2.20261202014828';
 
 function choose(observation) {
   return withTableStrategy(observation, view => ({action:botDecision(protectPartner(view), policyPlay)})).action;

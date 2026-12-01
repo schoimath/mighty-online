@@ -1,5 +1,5 @@
 import {DEFAULT_RULES} from '../engine.js';
-import {applyAction, createGame, getTableBotObservation} from '../table-deal.js';
+import {applyAction, createGame, eligibleMisdealPoints, getTableBotObservation} from '../table-deal.js';
 import {roundScoringVersion, settlements} from '../table-scoring.js';
 import {rngFor} from './game.js';
 
@@ -51,15 +51,23 @@ export function legalActionsFromObservation(view) {
   }
 }
 
-export function createLiveEnv({seed, firstSeat = 0, rules = DEFAULT_RULES}) {
-  let state, random, misdeals;
+export function createLiveEnv({seed, firstSeat = 0, rules = DEFAULT_RULES, maxRedeals = 100}) {
+  let state, random;
+  // G handles the table's opening-hand choice before calling S. Only the
+  // current bidder can request a redraw, so a prior bid of 20 takes priority.
+  function advanceToPolicyTurn() {
+    while (eligibleMisdealPoints(state, state.turn) !== null) {
+      applyAction(state, state.turn, {type:'misdeal', dealNo:state.dealNo}, random);
+      if (state.dealNo - 1 > maxRedeals) throw new Error('Redeal limit exceeded for deal ' + seed);
+    }
+  }
   function reset(options = {}) {
     seed = options.seed ?? seed;
     firstSeat = options.firstSeat ?? firstSeat;
     rules = options.rules ?? rules;
     random = rngFor(seed);
     state = createGame({random, firstSeat, rules});
-    misdeals = state.misdealCount;
+    advanceToPolicyTurn();
   }
   reset();
   return {
@@ -67,15 +75,15 @@ export function createLiveEnv({seed, firstSeat = 0, rules = DEFAULT_RULES}) {
     observe: seat => getTableBotObservation(state, seat),
     legalActions: seat => legalActionsFromObservation(getTableBotObservation(state, seat)),
     step(action) {
-      const oldDeal = state.dealNo;
       applyAction(state, state.turn, action, random);
-      if (state.dealNo !== oldDeal) misdeals += state.misdealCount;
+      advanceToPolicyTurn();
     },
     terminalReturns: () => liveOutcomes(state),
     get turn() { return state.turn; },
     get done() { return state.result != null; },
     get dealNo() { return state.dealNo; },
-    get misdealCount() { return misdeals; },
+    get misdealCount() { return state.misdealCount; },
+    get allPassRedeals() { return state.dealNo - 1 - state.misdealCount; },
     get contract() { return state.bid && {...state.bid}; },
     get result() { return state.result && {...state.result}; }
   };
@@ -89,7 +97,7 @@ export function playLiveEpisode({seed, firstSeat = 0, policies, policySeeds, rul
   const seeds = policySeeds ?? policies.map((_, i) => (seed ^ Math.imul(i + 1, 0x9e3779b9)) >>> 0);
   if (seeds.length !== 5) throw new Error('Five policy seeds required.');
   const random = seeds.map(rngFor);
-  const env = createLiveEnv({seed, firstSeat, rules});
+  const env = createLiveEnv({seed, firstSeat, rules, maxRedeals});
   const log = [];
   let actions = 0;
   while (!env.done) {
@@ -102,6 +110,6 @@ export function playLiveEpisode({seed, firstSeat = 0, policies, policySeeds, rul
   }
   const result = env.result;
   return {outcomes: env.terminalReturns(), contract: env.contract, actions, attackWon: result.won,
-    attackPoints: result.points, redealCount: env.dealNo - 1, misdealCount: env.misdealCount,
+    attackPoints: result.points, redealCount: env.allPassRedeals, misdealCount: env.misdealCount,
     ...(record ? {log} : {})};
 }

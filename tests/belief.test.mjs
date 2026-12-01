@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {botObservation,DECK,pointsIn} from '../engine.js';
+import {createGame,applyAction} from '../table-deal.js';
+import {rngFor} from '../lab/game.js';
 import {position} from '../lab/belief-experiment.mjs';
 import {worldSampler} from '../lab/belief.js';
 import {assessMove,pairedGain,summary} from '../lab/belief-policy.js';
@@ -23,13 +25,28 @@ test('accepted joint draws reconstruct root private history, legal choices and c
       const actual=p.histories[v.seat], reconstructed=world.histories[v.seat];
       assert.deepEqual(reconstructed.map(h=>h.observation),actual.map(h=>h.observation));
       const first=world.histories.map(h=>h.find(row=>row.observation.phase==='bid')?.observation.hand).filter(Boolean);
-      assert.ok(first.every(h=>h.length===10&&pointsIn(h)>0));
+      assert.ok(first.every(h=>h.length===10 && new Set(h).size===10));
       if(v.seat===v.declarer) {
         observedDeclarer=true; assert.deepEqual(s.knownKitty,v.knownKitty);assert.deepEqual(s.discarded,v.discarded);
       } else observedDefender=true;
     }
   }
   assert.ok(observedDeclarer && observedDefender);
+});
+
+test('a defender holding no point cards can be reconstructed after the opening 20 preempted their bid',()=>{
+  const state = createGame({random:rngFor(698)});
+  assert.equal(pointsIn(state.hands[1]),0);
+  const step = action => applyAction(state,state.turn,action);
+  step({type:'bid',suit:'H',points:20});
+  step({type:'discard',cards:state.hands[0].slice(0,3)});
+  step({type:'friend',kind:'none'});
+  step({type:'play',...botObservation(state,0).choices.plays[0]});
+  const observation = botObservation(state,1);
+  const world = worldSampler(observation,{seed:3,withHistory:true}).sample();
+  assert.ok(world);
+  assert.deepEqual(botObservation(world.state,1),observation);
+  assert.deepEqual(world.histories[1],[]);
 });
 
 test('same information set and seed regenerate identical worlds and action values',()=>{

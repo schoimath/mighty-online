@@ -4,7 +4,7 @@ import {VERSION} from "./release.js";
 import {jokerWasPlayed, withJokerStatus} from "./table-joker.js";
 import {seriesFromBoard} from "./table-series.js";
 import {playTableSound, soundControl, toggleSound} from "./sound.js";
-import {AUCTION_BEAT_MS, FRIEND_ANNOUNCEMENT_MS, normalizeGameSpeed, paceMultiplier, tableDelay} from "./table-timing.js";
+import {AUCTION_BEAT_MS, FRIEND_ANNOUNCEMENT_MS, MISDEAL_REVEAL_MS, normalizeGameSpeed, paceMultiplier, tableDelay} from "./table-timing.js";
 import {settlementDetails, settlements, LEGACY_TABLE_SCORING_VERSION, TABLE_SCORING_VERSION} from "./table-scoring.js";
 import {settlements as archivedSettlements} from "./lab/scoring.js";
 import {intermediatePlayView, nextTablePlay, rememberCompletedTricks, sweptTrickView} from "./table-playback.js";
@@ -49,7 +49,8 @@ function bidSeat(seat) {
   return `<span class="g-bid-seat g-avatar-${seat}" aria-label="${seat + 1}번 자리">${seat + 1}</span>`;
 }
 function leadingBidMarkup(view, nameAt) {
-  if (!view.bid) return '<span class="g-table-symbol" aria-hidden="true">♠</span><strong>' + (view.turn === null ? '전원 패스' : '첫 입찰 대기') + '</strong>';
+  if (view.misdealRevealPending) return '<strong>새 패를 나누는 중</strong>';
+  if (!view.bid) return '<span class="g-table-symbol" aria-hidden="true">♠</span><strong>' + (view.turn === null && view.bidHistory.length === 5 ? '전원 패스' : '첫 입찰 대기') + '</strong>';
   const bid = view.bid;
   const latestBid = view.bidHistory.findLast(entry => !entry.pass);
   const bidder = latestBid?.name ?? nameAt(bid.seat);
@@ -138,7 +139,7 @@ function preferredFriendCard(trump, ownCards) {
   return candidates.find(card => !ownCards.has(card));
 }
 function updateDefaults(ui, view) {
-  const signature = [view.phase, view.seat, view.turn, view.dealNo, view.trickNo, view.hand.join("."), view.bid?.points, view.bid?.suit].join("|");
+  const signature = [view.phase, view.seat, view.turn, view.dealNo, view.trickNo, view.hand.join("."), view.bid?.points, view.bid?.suit, Boolean(view.choices.misdeal)].join("|");
   if (ui.signature === signature) return;
   const claimDialog = ui.root.querySelector(".g-claim-dialog");
   if (claimDialog?.open) claimDialog.close();
@@ -415,8 +416,9 @@ function renderHand(ui, newDeal) {
   const {view, root} = ui;
   const hand = root.querySelector(".g-hand");
   const shortcut = root.querySelector(".g-choice-shortcut");
-  hand.hidden = view.seat < 0 || view.phase === "result";
-  if (view.seat < 0 && hand.firstChild) hand.replaceChildren();
+  const hideCards = view.seat < 0 || ui.misdealKey || view.misdealRevealPending;
+  hand.hidden = Boolean(hideCards) || view.phase === "result";
+  if (hideCards && hand.firstChild) hand.replaceChildren();
   if (hand.hidden) { shortcut.hidden = true; return; }
   let row = hand.querySelector(".g-cards");
   if (!row) {
@@ -445,7 +447,7 @@ function renderHand(ui, newDeal) {
   const choices = {bid:bidControls, discard:discardControls, friend:friendControls};
   const markup = view.turn === view.seat && choices[view.phase] ? choices[view.phase](view, ui) : "";
   if (view.phase === "bid") renderBidDecision(ui, decision, markup);
-  else if (markup !== ui.decisionHtml || decision.querySelector(".g-bid-actions")) decision.innerHTML = markup;
+  else if (markup !== ui.decisionHtml || decision.querySelector(".g-bid-options")) decision.innerHTML = markup;
   ui.decisionHtml = markup;
   decision.hidden = view.phase !== "bid" && !markup;
   if (combinedPreparation(view)) {
@@ -532,7 +534,7 @@ function renderBidDecision(ui, decision, markup) {
   let fields = decision.querySelector(".g-bid-options");
   if (!fields) {
     decision.innerHTML = '<div class="g-bid-options"></div><p class="g-bid-wait" role="status" hidden></p>' +
-      '<div class="g-bid-actions">' + button("입찰", "bid", false) + button("패스", "pass", false, "secondary") + '</div>';
+      '<div class="g-bid-actions">' + button("공약", "bid", false) + button("패스", "pass", false, "secondary") + '</div>';
     fields = decision.firstElementChild;
     ui.decisionHtml = null;
   }
@@ -546,10 +548,21 @@ function renderBidDecision(ui, decision, markup) {
   }
   const ownTurn = view.turn === view.seat;
   const bid = decision.querySelector('[data-do="bid"]');
-  bid.disabled = !ownTurn || !view.choices.bids.length;
-  const label = bid.disabled ? "입찰" : suitMark(ui.bidSuit) + " " + escapeHtml(ui.bidPoints) + "점 입찰";
+  const canBid = ownTurn && view.choices.bids.length > 0;
+  bid.disabled = !canBid || ui.preparingMove;
+  const label = canBid ? suitMark(ui.bidSuit) + " " + escapeHtml(ui.bidPoints) + "점 공약" : "공약";
   if (bid.innerHTML !== label) bid.innerHTML = label;
-  decision.querySelector('[data-do="pass"]').disabled = !ownTurn || !view.choices.canPass;
+  decision.querySelector('[data-do="pass"]').disabled = !ownTurn || !view.choices.canPass || ui.preparingMove;
+  const actions = decision.querySelector(".g-bid-actions");
+  let redeal = actions.querySelector('[data-do="redeal"]');
+  if (ownTurn && view.choices.misdeal) {
+    if (!redeal) {
+      actions.insertAdjacentHTML("beforeend", button("딜미스<small></small>", "redeal", true, "misdeal"));
+      redeal = actions.lastElementChild;
+    }
+    redeal.lastElementChild.textContent = "손패 " + view.misdealPoints + "점";
+    redeal.disabled = ui.preparingMove;
+  } else redeal?.remove();
 }
 
 function bidControls(view, ui) {
@@ -915,7 +928,7 @@ function tableNotice(view, ui) {
   if (view.claimPending) return "세팅 판정 중입니다.";
   if (ui.claimSubmitting) return "세팅을 정산하고 있습니다.";
   if (view.settingAwaitingFriend) return "세팅 실패 · 초구 프렌드를 정하기 위해 첫 트릭을 진행합니다.";
-  if (view.phase === "bid" && view.misdealCount) return "파토 · 점수 카드가 없는 손패가 있어 다시 나눴습니다.";
+  if (view.phase === "bid" && view.redealReason === "misdeal" && !ui.misdealKey && !view.misdealRevealPending) return "딜미스 신청으로 모두 새 패를 받았습니다.";
   return "";
 }
 function mountTable(root) {
@@ -943,6 +956,7 @@ function mountTable(root) {
         <div class="g-decision-surface">
         <section class="g-board" aria-label="게임 테이블"><span class="g-turn-clock" role="timer" aria-live="off" hidden></span><div class="g-felt"><div class="g-felt-line"></div>
           <div class="g-table-center"></div><div class="g-auction-calls" hidden></div><div class="g-trick" hidden></div><div class="g-seats"></div>
+          <section class="g-misdeal-reveal" role="status" aria-live="polite" aria-atomic="true" hidden></section>
           <div class="g-friend-call" role="status" aria-atomic="true" hidden><small>프렌드 선언</small><strong></strong></div>
           <span class="g-call-announcement" role="status" aria-atomic="true"></span>
           <p class="g-trick-result" hidden><span></span><b></b></p></div>
@@ -1095,6 +1109,9 @@ function redraw(ui, newDeal = false) {
 }
 function submit(ui, kind) {
   const { view } = ui;
+  if (kind === "redeal" && view.choices.misdeal) {
+    return {type:"misdeal", dealNo:view.dealNo};
+  }
   if (kind === "pass" && view.choices.canPass) return { type: "pass" };
   if (kind === "bid") {
     const bid = view.choices.bids.find(b => b.points === ui.bidPoints && b.suit === ui.bidSuit);
@@ -1169,7 +1186,7 @@ function bind(ui) {
       if (ui.preparingMove) return;
       const action = submit(ui, kind);
       if (!action) return;
-      if (action.type !== "prepare") return ui.options.onAction(action);
+      if (action.type !== "prepare" && !ui.view.choices.misdeal) return ui.options.onAction(action);
       const signature = ui.signature;
       ui.preparingMove = true;
       redraw(ui);
@@ -1221,9 +1238,11 @@ function bind(ui) {
 function displayLatest(ui) {
   const view = ui.latest;
   const previous = ui.view;
-  const newDeal = view.phase === "bid" && (previous?.phase !== "bid" || previous.dealNo !== view.dealNo);
+  const newDeal = view.phase === "bid" && view.turn !== null &&
+    (previous?.phase !== "bid" || previous.dealNo !== view.dealNo || ui.dealAfterMisdeal);
+  if (newDeal || view.phase !== "bid") ui.dealAfterMisdeal = false;
   if (previous?.phase === "bid" && previous.turn !== null) {
-    const allPassed = view.phase === "bid" && view.dealNo === previous.dealNo + 1 &&
+    const allPassed = view.phase === "bid" && view.redealReason !== "misdeal" && view.dealNo === previous.dealNo + 1 &&
       !previous.bid && previous.bidHistory.length === 4 && previous.bidHistory.every(entry => entry.pass);
     let announcement;
     if (previous.dealNo === view.dealNo && view.bidHistory.length > previous.bidHistory.length) {
@@ -1341,6 +1360,9 @@ export function clearGame(container) {
   clearTimeout(ui.friendTimer);
   clearTimeout(ui.countdownTimer);
   clearTimeout(ui.turnTimer);
+  clearTimeout(ui.misdealTimer);
+  ui.misdealKey = ui.finishedMisdeal = null;
+  ui.dealAfterMisdeal = false;
   if (ui.onVisibility) document.removeEventListener('visibilitychange', ui.onVisibility);
   ui.completedTricks = ui.playbackHandId = ui.playShownAt = ui.timer = null;
   ui.preResultBoard = ui.preResultBalances = null;
@@ -1361,6 +1383,46 @@ function withRememberedJoker(view, previous) {
 
 function hasSettingDeclaration(view) {
   return view.claimPending || view.settingAwaitingFriend || view.result?.setting;
+}
+
+function finishMisdealReveal(ui) {
+  clearTimeout(ui.misdealTimer);
+  ui.finishedMisdeal = ui.misdealKey;
+  ui.misdealKey = null;
+  ui.dealAfterMisdeal = true;
+  const banner = ui.root.querySelector(".g-misdeal-reveal");
+  banner.hidden = true;
+  banner.replaceChildren();
+  ui.root.firstElementChild.removeAttribute("data-misdeal-reveal");
+}
+
+function holdMisdealReveal(ui, view) {
+  const event = view.lastMisdeal;
+  const key = event && [ui.options.playbackHandId, event.dealNo, event.seat, event.until].join("|");
+  const remaining = (ui.options.misdealRevealUntil ?? event?.until) - Date.now();
+  if (view.phase !== "bid" || !event || event.dealNo + 1 !== view.dealNo || key === ui.finishedMisdeal || !(remaining > 0)) {
+    if (ui.misdealKey) finishMisdealReveal(ui);
+    if (key && remaining <= 0) ui.finishedMisdeal = key;
+    return false;
+  }
+  if (ui.misdealKey === key) return true;
+  clearTimeout(ui.misdealTimer);
+  clearTimeout(ui.auctionTimer);
+  ui.auctionTimer = null;
+  ui.misdealKey = key;
+  const banner = ui.root.querySelector(".g-misdeal-reveal");
+  const name = event.name || nameAtSeat(ui, event.seat);
+  banner.innerHTML = `<h2 tabindex="-1"><bdi>${escapeHtml(name)}</bdi>님의 딜미스</h2><ol aria-label="공개한 손패 10장">${event.hand.map(card =>
+    `<li><span class="g-setting-card" role="img" aria-label="${cardName(card)}">${cardFace(card)}</span></li>`).join("")}</ol>`;
+  banner.hidden = false;
+  ui.root.firstElementChild.setAttribute("data-misdeal-reveal", "");
+  if (ui.root.querySelector(".g-hand").contains(document.activeElement)) banner.firstElementChild.focus({preventScroll:true});
+  ui.misdealTimer = setTimeout(() => {
+    if (ui.misdealKey !== key) return;
+    finishMisdealReveal(ui);
+    renderGame(ui.root, ui.latest, ui.options);
+  }, Math.min(MISDEAL_REVEAL_MS, remaining));
+  return true;
 }
 
 export function renderGame(container, publicView, options = {}) {
@@ -1423,6 +1485,12 @@ export function renderGame(container, publicView, options = {}) {
   }
   ui.options = options;
   paintPace(ui);
+  if (holdMisdealReveal(ui, publicView)) {
+    ui.view = publicView;
+    updateDefaults(ui, publicView);
+    redraw(ui);
+    return;
+  }
   if (replay) {
     displayChipPlays(ui, pending);
     return;
@@ -1475,7 +1543,7 @@ export function rulesContent(rules = DEFAULT_RULES, scoringVersion = TABLE_SCORI
   const firstFriend = rules.allowFirstFriend ? " 첫 트릭의 승자를 초구 프렌드로 지정할 수도 있습니다." : "";
   const jokerCallFrom = rules.allowFirstJokerCall ? "첫 트릭부터" : "두 번째 트릭부터";
   const hasStandings = scoringVersion !== 'ten-base-v1';
-  const opening = hasStandings ? " 처음 받은 10장에 점수 카드(10·J·Q·K·A)가 한 장도 없는 사람이 있으면 파토입니다. 공약 전에 모두 다시 받고 같은 자리부터 시작합니다." : "";
+  const opening = hasStandings ? "<h3>딜미스</h3><p>처음 받은 10장에서 스페이드 A(마이티)는 −1점, 나머지 10·J·Q·K·A는 각 1점, 조커와 그 밖의 카드는 0점입니다. 합계가 0점 이하면 자신의 첫 입찰 차례에 공약·패스 옆에 딜미스 버튼이 표시됩니다. 딜미스를 선언하면 관전자를 포함한 테이블 전체에 내 이름과 손패 10장이 3초간 공개됩니다. 이어서 전원이 새 패를 받고 같은 첫 입찰자부터 다시 시작합니다.</p>" : "";
   const contractRule = hasContractReward(scoringVersion)
     ? "여당이 공약에 성공하면 기본점수는 2 × (최종 공약 − 13) + (여당 득점 − 최종 공약)입니다. 실패하면 모자란 점수만큼 잃습니다. 15점 공약에서 17점이면 +6점, 14점이면 −1점입니다."
     : "이 방에서는 최종 공약에서 10을 뺀 값을 한 몫으로 정해 성공하면 더하고 실패하면 뺍니다.";
@@ -1488,8 +1556,8 @@ export function rulesContent(rules = DEFAULT_RULES, scoringVersion = TABLE_SCORI
     : "첫 트릭과 마지막 트릭에서 조커는 가장 약합니다. 이때 조커로 시작하면 두 번째 카드가 따를 무늬를 정합니다. 2~9번째 트릭에서 조커로 시작하면 원하는 무늬를 부릅니다.";
   return `<div class="g-rules">
     <p>다섯 명이 열 번의 트릭을 플레이합니다. 주공과 프렌드는 공약한 점수를 모으고, 나머지 플레이어는 이를 막습니다.</p>
-    <h3>경매와 바닥패</h3><p>조커 한 장을 포함한 53장 중 각자 10장씩 받고 3장은 바닥에 둡니다. 첫 판은 1번 자리부터, 다음 판은 직전 판 프렌드부터 입찰합니다. 노프렌드였다면 직전 주공부터 시작합니다. ${bidRange} 기루다(으뜸 무늬)나 노기루다로 입찰하거나 패스하세요. 같은 점수에서는 노기루다가 무늬 공약보다 높습니다. 모두 패스하면 다시 나눕니다.</p>
-    <p>${opening} 경매의 승자인 주공은 바닥패를 가져와 3장을 묻습니다. 이때 기루다를 바꾸려면 공약을 2점 이상 올려야 합니다. 묻은 점수는 주공 팀의 점수입니다.</p>
+    <h3>경매와 바닥패</h3><p>조커 한 장을 포함한 53장 중 각자 10장씩 받고 3장은 바닥에 둡니다. 첫 판은 1번 자리부터, 다음 판은 직전 판 프렌드부터 입찰합니다. 노프렌드였다면 직전 주공부터 시작합니다. ${bidRange} 기루다(으뜸 무늬)나 노기루다로 입찰하거나 패스하세요. 같은 점수에서는 노기루다가 무늬 공약보다 높습니다. 20점 공약이 나오면 즉시 낙찰되며, 모두 패스하면 다시 나눕니다.</p>
+    <p>경매의 승자인 주공은 바닥패를 가져와 3장을 묻습니다. 이때 기루다를 바꾸려면 공약을 2점 이상 올려야 합니다. 묻은 점수는 주공 팀의 점수입니다.</p>${opening}
     <h3>프렌드</h3><p>주공이 부른 카드를 가진 사람이 프렌드입니다. 기본 선택은 마이티, 조커, 기루다 A 순서이며 주공이 들고 있거나 묻은 카드는 건너뜁니다. 셋 다 주공에게 있으면 노프렌드가 기본입니다. 노기루다에서는 마이티와 조커가 모두 주공에게 있으면 노프렌드입니다. 부른 카드가 나오면 모두에게 정체가 공개됩니다.${firstFriend} 노프렌드를 선택하거나 주공이 가진 카드나 묻은 카드를 부르면 혼자 플레이합니다.</p>
     <h3>카드 내기</h3><p>주공부터 한 장씩 냅니다. 선이 낸 무늬가 손에 있으면 따라야 합니다. 마이티와 조커는 무늬에 관계없이 낼 수 있습니다. 첫 트릭에서는 다른 무늬를 낼 수 있으면 기루다로 시작할 수 없습니다. 트릭을 이긴 사람이 다음 선입니다.</p>
     <h3>세팅</h3><p>주공이 1~9트릭에서 선을 잡고, 다른 네 사람이 어떤 카드를 내도 남은 트릭을 혼자 모두 딸 수 있다고 확인되면 손패 옆에 세팅 선언 버튼이 나타납니다. 선언을 확인하면 남은 점수 카드는 주공이 가져가고, 주공이 낼 수 있는 카드 순서 하나를 보드 중앙에 공개한 뒤 정산합니다. 마지막 트릭에는 각자 남은 카드를 냅니다.</p>

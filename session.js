@@ -1,9 +1,9 @@
 import {botObservation, DEFAULT_RULES, legalPlays, validateRules} from './engine.js';
-import {applyAction, canDeclareSetting, createGame, getTableBotObservation, getView, getSpectatorView, resolveSetting} from './table-deal.js';
+import {applyAction, canDeclareSetting, concealNextDeal, createGame, getTableBotObservation, getView, getSpectatorView, resolveSetting} from './table-deal.js';
 import {jokerWasPlayed, withJokerStatus} from './table-joker.js';
 import {shouldDeclareSetting} from './bot-setting.js';
 import {roundScoringVersion, settlements, TABLE_SCORING_VERSION} from './table-scoring.js';
-import {HUMAN_TURN_MS, normalizeGameSpeed, THINKING_TIME_MS} from './table-timing.js';
+import {HUMAN_TURN_MS, MISDEAL_REVEAL_MS, normalizeGameSpeed, THINKING_TIME_MS} from './table-timing.js';
 import {commonModelChoice, decideTableTurn, hasSeatMemory, isExternalModel, isModelId, isRandomSeatModel, isSelectableModel, memoryForReplacement, modelsForChoice} from './lab/table-agents.js';
 
 const BOT_NAMES = ['솔', '달', '별', '구름', '바다'];
@@ -91,7 +91,7 @@ export class HostSession {
       if (!this.chipHandId || game.seat !== -1 || game.selfRole !== 'spectator' ||
           game.hand?.length !== 0 || game.discarded?.length !== 0) return null;
       const fields = ['phase','turn','dealNo','rules','scoringVersion','counts','passed','bid','bidHistory','declarer','friendKnown',
-        'friend','call','trick','trickNo','lastTrick','result','scores','captured','misdealCount','settingAwaitingFriend',
+        'friend','call','trick','trickNo','lastTrick','result','scores','captured','misdealCount','redealReason','lastMisdeal','misdealRevealPending','settingAwaitingFriend',
         'settingPenaltyCards','jokerPlayed'];
       round = {seat:-1, selfRole:'spectator', hand:[], discarded:[],
         choices:{canPass:false, bids:[], discard:false, contracts:[], friends:[], plays:[], canDeclareSetting:false}};
@@ -529,7 +529,11 @@ export class HostSession {
   }
 
   syncChipHand(reply) {
-    if (reply.handId !== this.chipHandId || reply.revision <= this.#chipRevision || reply.publicGame?.seat !== -1) return false;
+    if (reply.handId !== this.chipHandId || reply.revision < this.#chipRevision || reply.publicGame?.seat !== -1) return false;
+    // A read after the reveal expires releases the cards without a second game action.
+    if (reply.revision === this.#chipRevision && !(this.round?.misdealRevealPending === true &&
+      !reply.publicGame.misdealRevealPending && this.round.dealNo === reply.publicGame.dealNo &&
+      this.round.phase === 'bid' && reply.publicGame.phase === 'bid' && validSeat(reply.publicGame.turn))) return false;
     this.#chipRevision = reply.revision;
     if (!this.round?.result || !reply.publicGame.result) {
       this.pace = normalizeGameSpeed(reply.pace);
@@ -571,6 +575,7 @@ export class HostSession {
     if (this.chipHandId) throw new Error('칩 대국의 수는 게임 서버에서 처리합니다.');
     if (!this.round || !Number.isInteger(seat) || seat < 0 || seat > 4 || this.players[seat]?.bot) throw new Error('플레이어 자리를 확인해 주세요.');
     if (revision !== this.revision) throw new Error('테이블 상태가 바뀌었습니다. 다시 선택해 주세요.');
+    if (this.practiceRevealUntil > Date.now()) throw new Error('딜미스 손패를 공개하고 있습니다.');
     if (this.round.turn === seat && this.assistExpiredTurn()) throw new Error('시간이 지나 AI가 이번 수를 대신했습니다.');
     if (action?.type === 'claim') { this.#declareSetting(seat); return; }
     this.#applyTurn(seat, action);
@@ -616,14 +621,17 @@ export class HostSession {
   }
 
   get botTurn() {
-    return Boolean(!this.chipHandId && this.round && this.round.phase !== 'result' && this.players[this.round.turn]?.bot);
+    return Boolean(!this.chipHandId && this.round && this.round.phase !== 'result' &&
+      this.practiceRevealUntil <= Date.now() && this.players[this.round.turn]?.bot);
   }
 
+  get practiceRevealUntil() { return this.chipHandId ? 0 : this.round?.lastMisdeal?.until ?? 0; }
   get activeTurnDeadline() { return this.#practiceDeadline; }
 
   #startPracticeTurn() {
     const bank = this.#practiceBanks[this.round.turn];
-    this.#practiceDeadline = !this.round.result && bank != null ? Date.now() + bank + HUMAN_TURN_MS : null;
+    this.#practiceDeadline = !this.round.result && bank != null ?
+      Math.max(Date.now(), this.practiceRevealUntil) + bank + HUMAN_TURN_MS : null;
   }
 
   #practiceTimeLeft(seat, now) {
@@ -682,6 +690,9 @@ export class HostSession {
       action = {...action, jokerCall:false};
     }
     applyAction(this.round, seat, action, undefined, track ? this.#guestDecisions[seat] : undefined);
+    if (action.type === 'misdeal') {
+      Object.assign(this.round.lastMisdeal, {name:this.players[seat].name, until:now + MISDEAL_REVEAL_MS});
+    }
     this.#finishPracticeTurn(seat, now);
     this.#startPracticeTurn();
     this.#settingCheck = null;
@@ -765,14 +776,17 @@ export class HostSession {
     const swap = this.#swapAt(seat);
     const spectator = seat === -1;
     const projection = this.round && (this.chipHandId ? this.round : spectator ? getSpectatorView(this.round) : getView(this.round, seat, this.#hasSettingProof(seat)));
-    const game = this.chipHandId ? projection : projection && withJokerStatus(projection, jokerWasPlayed(this.round));
+    const now = Date.now(), revealing = this.practiceRevealUntil > now;
+    const visible = revealing && projection ? concealNextDeal(projection) : projection;
+    if (!this.chipHandId && !revealing && visible?.lastMisdeal) delete visible.lastMisdeal;
+    const game = this.chipHandId ? visible : visible && withJokerStatus(visible, jokerWasPlayed(this.round));
     if (!this.chipHandId && game?.phase === 'discard' && seat === game.declarer) {
       game.incomingCards = [...(this.round.knownKitty || [])];
     }
     const positions = new Map(this.#queue.map(({id, seat}, i) => [id, {position:i + 1, seat}]));
     const spectators = Array.from(this.#observers, ([id, name]) => ({name, position:null, seat:null, ...positions.get(id)}));
     const roster = game?.result && this.#dealtPlayers ? this.#dealtPlayers : this.players;
-    const now = Date.now(), deadline = this.#practiceDeadline;
+    const deadline = revealing ? null : this.#practiceDeadline;
     return {revision: this.revision, chipHandId:this.chipHandId, chipRevision:this.#chipRevision, seat, hostSeat: this.hostSeat, swap: swap ? {...swap} : null,
       ...(!this.chipHandId && game ? {
         turnSeat:deadline !== null ? game.turn : null, turnDeadline:deadline, timeBankMs:THINKING_TIME_MS,

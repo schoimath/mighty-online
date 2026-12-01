@@ -57,7 +57,7 @@ export function trainBelief({trainDeals=320,epochs=4,seed=208000}={}) {
     }
   }
   return {schema:'mighty-ownership-linear-v1',weights,trainDeals,epochs,seed,labelledCards:rows.length,
-    policyPool:actorIds,rules:'live-five-player; zero-point opening redealt; default room rules'};
+    policyPool:actorIds,rules:'live-five-player; benchmark policies keep eligible misdeal hands; default room rules'};
 }
 
 export function validateBelief(model,{deals=60,samples=32,seed=1605000}={}) {

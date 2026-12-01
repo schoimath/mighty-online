@@ -1,6 +1,7 @@
 // A proposal over whole deals. Voids/capacities prune draws; only an engine replay
 // that reconstructs the requesting seat's private and public history is accepted.
 import {applyAction, botObservation, createGame, DECK, leadSuit, mighty, pointsIn, sortHand} from '../engine.js';
+import {applyAction as applyTableAction} from '../table-deal.js';
 import {rngFor} from './game.js';
 
 const clone = value => structuredClone(value);
@@ -96,19 +97,23 @@ function reconstruct(v, draw, rng, withHistory) {
     : Array.from({length:3}, () => bag.splice(Math.floor(rng()*bag.length),1)[0]);
   if (!kitty.every(c => thirteen.includes(c)) || new Set(kitty).size !== 3) return null;
   opening[v.declarer] = thirteen.filter(c => !kitty.includes(c));
-  if (opening.some(h => h.length !== 10 || !pointsIn(h))) return null;
+  if (opening.some(h => h.length !== 10)) return null;
   const firstSeat = v.bidHistory[0].seat;
   // The constructor initializes counters. All shuffled cards are replaced *before* the first observation.
   const state = createGame({firstSeat,rules:v.rules,random:rngFor(17)});
   Object.assign(state,{hands:opening.map(sortHand), kitty, dealNo:v.dealNo});
   const histories = Array.from({length:5}, () => []);
-  function step(seat, action) {
+  function step(seat, action, apply = applyAction) {
     if (withHistory) histories[seat].push({observation:botObservation(state,seat),action:clone(action)});
-    applyAction(state, seat, action);
+    apply(state, seat, action);
   }
   try {
-    for (const b of v.bidHistory) {
-      step(b.seat,b.pass ? {type:'pass'} : {type:'bid',points:b.points,suit:b.suit});
+    for (const [index, b] of v.bidHistory.entries()) {
+      // Older auctions can have passes or another bid after a 20. A history
+      // ending in a 20 uses the live table's immediate kitty transfer.
+      const endsAtTwenty = b.points === 20 && index === v.bidHistory.length - 1;
+      step(b.seat,b.pass ? {type:'pass'} : {type:'bid',points:b.points,suit:b.suit},
+        endsAtTwenty ? applyTableAction : applyAction);
       if (b.name !== undefined) state.bidHistory.at(-1).name = b.name;
     }
     step(v.declarer,{type:'discard',cards:buried,contract:v.bid});

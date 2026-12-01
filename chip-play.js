@@ -118,7 +118,10 @@ export function followChipHand(request, handId, op, onState, onError, initial, {
   let playCursor = null, turnObservedAt = 0;
   function accept(data, order) {
     if (closed || data.handId !== handId || !data.game || (current && data.revision < current.revision)) return;
-    if (current && data.revision === current.revision && order < acceptedOrder) return;
+    const sameRevision = current && data.revision === current.revision;
+    if (sameRevision && order < acceptedOrder) return;
+    // Releasing the cards is a time-based projection of the same committed deal.
+    if (sameRevision && !current.game.misdealRevealPending && data.game.misdealRevealPending) return;
     // An unchanged turn can last longer than a cursor's lifetime. Keep the
     // renewed proof for the next read without repainting the current turn.
     playCursor = typeof data.playCursor === 'string' ? data.playCursor : null;
@@ -127,7 +130,7 @@ export function followChipHand(request, handId, op, onState, onError, initial, {
       const offset = Date.now() - data.serverNow;
       clockOffset = Math.min(clockOffset ?? offset, offset);
     }
-    if (current && data.revision === current.revision) {
+    if (sameRevision && !(current.game.misdealRevealPending && !data.game.misdealRevealPending)) {
       acceptedOrder = order;
       const balances = data.seatBalances;
       if (!Array.isArray(balances) || balances.length !== 5 ||
@@ -156,7 +159,9 @@ export function followChipHand(request, handId, op, onState, onError, initial, {
     const due = current?.dueAt;
     const remaining = due + (clockOffset ?? 0) - Date.now();
     let minimumWait = current?.turnDeadline === due && remaining > 0 ? 0 : tableDelay(450, current?.pace);
+    if (current?.game.misdealRevealPending) minimumWait = remaining > 0 ? 0 : 150;
     let maximumWait = 3200;
+    if (current?.game.phase === 'bid' && !current.game.misdealRevealPending && publicTable?.() && isVisible?.()) maximumWait = 1500;
     if (current?.game.phase === 'play' && publicTable?.() && isVisible?.()) {
       const turn = current.game.turn;
       if (current.bots?.[turn] === true) {
@@ -222,6 +227,10 @@ export function followChipHand(request, handId, op, onState, onError, initial, {
     if (action.type === 'play' && !response.game) throw new Error('게임 서버 응답을 확인하지 못했습니다.');
   }
   const result = {handId, get current() { return current; },
+    get localMisdealRevealUntil() {
+      const until = current?.game.lastMisdeal?.until;
+      return Number.isFinite(until) ? until + (clockOffset ?? 0) : null;
+    },
     get localTurnDeadline() {
       return Number.isFinite(current?.turnDeadline) ? current.turnDeadline + (clockOffset ?? 0) : null;
     },

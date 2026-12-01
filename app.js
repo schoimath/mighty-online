@@ -1266,6 +1266,7 @@ function draw() {
     connectingLobby:Boolean(pendingConnect),
     turnDeadline:remote ? chipReader.localTurnDeadline : practice?.turnDeadline,
     thinkingDeadline:remote ? chipReader.localThinkingDeadline : practice?.thinkingDeadline,
+    misdealRevealUntil:remote ? chipReader.localMisdealRevealUntil : undefined,
     seatTimeBanks:remote?.seatTimeBanks ?? practice?.seatTimeBanks,
     pace:useRoomSettings ? snapshot.pace : remote?.pace ?? snapshot.pace,
     pendingPace:pendingPace(chipReader),
@@ -1325,7 +1326,7 @@ function draw() {
           if (hand === chipReader) toast(error.message);
           return false;
         });
-        if (action.type === 'play' || action.type === 'prepare' || action.type === 'claim') return receipt;
+        if (action.type === 'play' || action.type === 'prepare' || action.type === 'claim' || remote.game.choices.misdeal) return receipt;
         void receipt.then(() => { if (hand === chipReader) draw(); });
         return true;
       }
@@ -1382,6 +1383,11 @@ function schedulePracticeBot(delay) {
 }
 
 function checkPracticeClock() {
+  if (mode === 'practice' && snapshot?.game?.misdealRevealPending) {
+    // A backgrounded tab may wake before its reveal timer runs.
+    publish();
+    return true;
+  }
   const deadline = mode === 'practice' ? authority?.activeTurnDeadline : null;
   if (!Number.isFinite(deadline)) return false;
   clearTimeout(practiceTurnTimer);
@@ -1408,6 +1414,10 @@ function publish() {
   draw();
   backups?.share(); publicListing?.refresh();
   if (mode === 'practice') {
+    if (snapshot.game?.misdealRevealPending) {
+      practiceTurnTimer = setTimeout(publish, Math.max(0, authority.practiceRevealUntil - Date.now()));
+      return;
+    }
     checkPracticeSetting(authority);
     if (authority.botTurn) schedulePracticeBot(botTurnDelay(snapshot.game, authority.pace));
     else checkPracticeClock();

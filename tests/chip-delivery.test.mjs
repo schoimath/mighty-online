@@ -62,6 +62,23 @@ test('own turns and background tables keep their ordinary interval; short bot de
   }
 });
 
+test('an already expired reveal never busy-polls while waiting for a released receipt', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const handId = crypto.randomUUID(), times = [];
+  const state = {handId,revision:1,seat:-1,dueAt:900,
+    game:{phase:'bid',turn:null,misdealRevealPending:true,lastMisdeal:{until:900}}};
+  const reader = followChipHand(async () => {times.push(Date.now()); return state;},
+    handId,'watch',() => {},assert.fail,state,visiblePublic);
+  try {
+    reader.start();
+    for (const delay of [0,149,1,149,1]) {
+      t.mock.timers.tick(delay);
+      await Promise.resolve();
+    }
+    assert.deepEqual(times,[1000,1150,1300]);
+  } finally { reader.close(); }
+});
+
 test('all reads and writes use the last accepted play cursor, including same-revision renewals and overlapping requests', async t => {
   t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
   const handId = crypto.randomUUID(), calls = [], painted = [];

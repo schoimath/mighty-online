@@ -135,6 +135,18 @@ html:has(.g-screen) { scrollbar-gutter: stable; }
   box-shadow: 0 3px 7px #172d21a6;
 }
 .g-seats { display: contents; }
+.g-screen[data-misdeal-reveal] .g-felt > :not(.g-misdeal-reveal, .g-felt-line) { visibility: hidden; }
+.g-screen[data-misdeal-reveal] .g-turn-clock { visibility: hidden; }
+.g-misdeal-reveal:not([hidden]) {
+  position: absolute; inset: 0; z-index: 3; display: grid; align-content: center; justify-items: center;
+  gap: 8px; padding: 6px; color: #fff0c8; text-align: center;
+}
+.g-misdeal-reveal h2 { max-width: 100%; margin: 0; font-size: 1.08rem; overflow-wrap: anywhere; }
+.g-misdeal-reveal h2:focus-visible { outline: 1px solid #d8bd7a; outline-offset: 3px; border-radius: 2px; }
+.g-misdeal-reveal ol {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px;
+  width: min(78%, 15rem); margin: 0; padding: 0; list-style: none;
+}
 .g-table-center { grid-area: 2 / 2 / 3 / 4; position: relative; display: grid; justify-items: center; gap: 1px; text-align: center; max-width: 100%; word-break: keep-all; }
 .g-table-symbol { font: 45px/1 Georgia, serif; color: #d6c6957a; }
 .g-table-center small, .g-table-center > span:last-child:not(.g-table-symbol) { font-size: .8rem; color: #c0d1b6; }

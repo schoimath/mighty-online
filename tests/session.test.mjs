@@ -9,6 +9,7 @@ import {contractSearchAction} from '../lab/contract-search.js';
 import { HostSession } from '../session.js';
 import {settlements, TABLE_SCORING_VERSION, LEGACY_TABLE_SCORING_VERSION} from '../table-scoring.js';
 import {createGame, getSpectatorView} from '../table-deal.js';
+import {MISDEAL_REVEAL_MS} from '../table-timing.js';
 
 const guests = ['conn-amber', 'conn-blue', 'conn-coral', 'conn-denim'];
 const astra = 'astra_62_v3', opus = 'claude_opus55_v3';
@@ -43,6 +44,90 @@ function fullRoom() {
   });
   return session;
 }
+
+test('eligible humans pass in one action or request a new deal without scoring a hand', t => {
+  t.mock.timers.enable({apis:['Date'], now:1000});
+  const room = fullRoom(), rng = rngFor(465);
+  const shuffle = t.mock.method(globalThis.crypto, 'getRandomValues', buffer => {
+    buffer[0] = Math.floor(rng() * 2 ** 32);
+    return buffer;
+  });
+  room.start();
+  shuffle.mock.restore();
+  room.act(0, room.revision, {type:'bid',points:14,suit:'H'});
+  room.act(1, room.revision, {type:'pass'});
+  const opening = room.view(2);
+  assert.equal(opening.game.choices.misdeal, true);
+  t.mock.timers.tick(183_000);
+  room.act(2, opening.revision, {type:'pass'});
+  assert.equal(room.view(3).game.turn, 3);
+  assert.throws(() => room.act(2,opening.revision,{type:'misdeal',dealNo:1}));
+  room.act(3, room.revision, {type:'pass'});
+  const decision = room.view(4);
+  assert.equal(decision.game.choices.misdeal, true);
+  room.act(4, decision.revision, {type:'misdeal',dealNo:1});
+  for (let seat = 0; seat < 5; seat++) {
+    const revealing = room.view(seat);
+    assert.equal(revealing.game.turn, null);
+    assert.deepEqual(revealing.game.hand, []);
+    assert.deepEqual(revealing.game.choices.bids, []);
+    assert.equal(revealing.game.misdealPoints, undefined);
+    assert.deepEqual(revealing.game.lastMisdeal, {seat:4, dealNo:1, hand:decision.game.hand, points:0,
+      name:decision.players[4].name, until:Date.now()+MISDEAL_REVEAL_MS});
+    assert.equal(revealing.turnDeadline, null);
+  }
+  const revision = room.revision;
+  assert.throws(() => room.act(0, revision, {type:'pass'}), /공개/);
+  t.mock.timers.tick(MISDEAL_REVEAL_MS - 1);
+  assert.throws(() => room.act(0, revision, {type:'pass'}), /공개/);
+  t.mock.timers.tick(1);
+  const replacement = room.hostView();
+  assert.equal(replacement.game.lastMisdeal, undefined);
+  assert.equal(replacement.game.hand.length, 10);
+  assert.equal(replacement.turnDeadline, Date.now() + 190_000);
+  assert.equal(replacement.game.turn, 0);
+  assert.equal(replacement.game.dealNo, 2);
+  assert.equal(replacement.scoreboard.rounds, 0);
+  assert.ok(replacement.scoreboard.members.every(member => member.total === 0));
+  assert.equal(replacement.seatTimeBanks[2], 0);
+  assert.throws(() => room.act(4, decision.revision, {type:'misdeal',dealNo:1}));
+});
+
+test('an expired eligible human turn redeals through normal assistance and keeps the seat human', t => {
+  t.mock.timers.enable({apis:['Date'],now:1000});
+  const room = new HostSession('연습', undefined, Array(5).fill('heuristic'));
+  const rng = rngFor(14);
+  t.mock.method(globalThis.crypto, 'getRandomValues', buffer => {
+    buffer[0] = Math.floor(rng() * 2 ** 32);
+    return buffer;
+  });
+  room.start();
+  assert.equal(room.hostView().game.misdealPoints, -1);
+  t.mock.timers.tick(190_000);
+  assert.equal(room.assistExpiredTurn(), true);
+  assert.equal(room.hostView().game.lastMisdeal.points,-1);
+  t.mock.timers.tick(MISDEAL_REVEAL_MS);
+  const view = room.hostView();
+  assert.deepEqual([view.game.dealNo,view.game.turn,view.game.redealReason], [2,0,'misdeal']);
+  assert.equal(view.turnDeadline, Date.now() + 10_000);
+  assert.equal(view.scoreboard.rounds, 0);
+  assert.equal(view.players[0].bot, false);
+});
+
+test('a public chip checkpoint releases a masked redeal exactly once at the same server revision', () => {
+  const room = new HostSession('방장'), state = createGame({random:rngFor(14)});
+  const game = {...getSpectatorView(state), dealNo:2}, packet = {handId:'draw',revision:1,bots:[false,true,true,true,true]};
+  const masked = {...packet,publicGame:{...game,turn:null,misdealRevealPending:true,
+    lastMisdeal:{dealNo:1,seat:0,hand:[...state.hands[0]],points:-1,name:'방장',until:3000}}};
+  room.startChipHand(masked);
+  const successor = HostSession.restore(room.handoffState());
+  assert.deepEqual(successor.hostView().game.lastMisdeal, masked.publicGame.lastMisdeal);
+  assert.equal(successor.syncChipHand({...packet,publicGame:{...game,dealNo:3}}),false);
+  assert.equal(successor.syncChipHand({...packet,publicGame:game}),true);
+  assert.equal(successor.hostView().game.lastMisdeal,undefined);
+  assert.equal(successor.syncChipHand({...packet,publicGame:game}),false);
+  assert.equal(successor.syncChipHand(masked),false);
+});
 
 test('the selected pace follows the host, seated guests and spectators into the hand', () => {
   const room = new HostSession('방장', undefined, undefined, 10, {publicRoom:true});
@@ -434,7 +519,8 @@ test('host and guests choose open seats without changing connection identity', (
   assert.equal(room.seatFor('c'), 1);
 });
 
-test('chosen seats determine hands, turns, disconnect replacements and rematches', () => {
+test('chosen seats determine hands, turns, disconnect replacements and rematches', t => {
+  t.mock.timers.enable({apis:['Date'], now:1000});
   const room = new HostSession('방장');
   room.addGuest('a', '첫 손님');
   room.moveSeat(null, 3, room.revision);
@@ -456,6 +542,7 @@ test('chosen seats determine hands, turns, disconnect replacements and rematches
   assert.equal(room.seatFor('a'), -1);
   assert.equal(room.players[3].name, '방장');
   while (room.round.phase !== 'result') {
+    if (room.practiceRevealUntil > Date.now()) t.mock.timers.tick(MISDEAL_REVEAL_MS);
     if (room.botTurn) room.runBot();
     else room.act(room.hostSeat, room.revision, botAction(room.round));
   }
@@ -568,6 +655,7 @@ test('host room rules are shared before play, frozen for a round and reusable on
   session.act(1, session.revision, {type: 'pass'});
   session.removeGuest('guest');
   while (session.round.phase !== 'result') {
+    if (session.practiceRevealUntil > Date.now()) t.mock.timers.tick(MISDEAL_REVEAL_MS);
     if (session.botTurn) session.runBot();
     else session.act(0, session.revision, botAction(session.round, 0));
   }
@@ -793,7 +881,7 @@ test('auction entries keep the bidder name after a bot takes the seat', () => {
   assert.equal(view.game.bidHistory[0].name, '방장');
   assert.equal(view.game.bidHistory[1].name, '친구 1');
   session.removeGuest(guests[1]);
-  session.runBot();
+  session.runBot({type:'pass'});
   assert.equal(session.view(0).game.bidHistory.at(-1).name, session.players[2].name);
 });
 

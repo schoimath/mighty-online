@@ -284,7 +284,9 @@ export async function operateLobby(input,accountId,api,clock = Date.now) {
     const maintenance = Boolean(state.effects.length || state.offer?.status === 'starting');
     if (state.effects.length) await drain(state,api.chips,roomId);
     const starting = state.offer?.status === 'starting' ? state.offer.spec : null;
-    const alreadySynced = !maintenance && Number.isInteger(row.chipRevision) && row.chipRevision === state.session?.chipRevision;
+    const revealExpired = session.round?.misdealRevealPending && now >= session.round.lastMisdeal?.until;
+    const alreadySynced = !maintenance && !revealExpired && Number.isInteger(row.chipRevision) &&
+      row.chipRevision === state.session?.chipRevision;
     const chips = alreadySynced ? {...api.chips,read:async () => null} : api.chips;
     await advanceDeals(state,session,chips,now);
     if (starting && session.chipHandId === starting.handId) state.finishAccount = starting.seats.find(Boolean);

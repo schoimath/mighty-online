@@ -12,7 +12,7 @@ function friendTurn(seed, trump, opening, followers = [], points = 14) {
   const state = createGame({random});
   const step = action => applyAction(state, state.turn, action, random);
   step({type:'bid', points, suit:trump});
-  for (let i = 0; i < 4; i++) step({type:'pass'});
+  while (state.phase === 'bid') step({type:'pass'});
   const cards = state.hands[0].filter(c => c[0] !== trump && !c.endsWith('A') && c !== 'JK').slice(0,3);
   step({type:'discard', cards});
   step({type:'friend', kind:'card', card:mighty(trump)});

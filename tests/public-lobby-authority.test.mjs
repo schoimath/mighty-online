@@ -273,6 +273,32 @@ test('an unchanged chip revision skips a second hand read while active',async ()
   assert.equal(reads,1);
 });
 
+test('a public lobby releases an expired misdeal exactly once even when the chip revision is unchanged',async () => {
+  const l = lobby();
+  await l.call(founder,'join');
+  const offer = (await l.call(founder,'start')).offer;
+  await l.call(founder,'ready',{accepted:true,handId:offer.handId});
+  const prior = await l.api.chips.read(offer.handId);
+  const open = {...prior,revision:prior.revision+1,publicGame:{...prior.publicGame,dealNo:2}};
+  const masked = {...open,publicGame:{...open.publicGame,turn:null,misdealRevealPending:true,lastMisdeal:{until:4000}}};
+  let receipt = masked, reads = 0;
+  l.api.read = async () => ({...structuredClone(l.row),chipRevision:open.revision});
+  l.api.chips.read = async () => {reads++; return receipt;};
+  await l.call(founder,'poll');
+  assert.equal(l.row.state.session.round.misdealRevealPending,true);
+  receipt = open;
+  l.elapse(2999);
+  await l.call(founder,'poll');
+  assert.equal(reads,1);
+  l.elapse(1);
+  const joined = await l.call(observer,'join');
+  assert.equal(joined.view.game.turn,open.publicGame.turn);
+  assert.equal(joined.view.game.lastMisdeal,undefined);
+  assert.equal(l.row.state.session.round.misdealRevealPending,undefined);
+  await l.call(observer,'poll');
+  assert.equal(reads,2);
+});
+
 test('a jsonb-equivalent checkpoint does not write for idle polls',async () => {
   const l = lobby();
   await l.call(founder,'join');

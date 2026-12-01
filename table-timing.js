@@ -1,5 +1,6 @@
 export const AUCTION_BEAT_MS = 1350;
 export const FRIEND_ANNOUNCEMENT_MS = 2200;
+export const MISDEAL_REVEAL_MS = 3000;
 export const THINKING_TIME_MS = 180_000;
 export const HUMAN_TURN_MS = 10_000;
 

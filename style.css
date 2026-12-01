@@ -102,6 +102,20 @@ svg.icon{width:1.25em;height:1.25em;display:block;fill:none;stroke:currentColor;
 .site-footer>div {display:flex;flex-wrap:wrap;gap:10px 24px;justify-content:space-between;align-items:center;padding:16px 0;color:var(--muted)}
 .footer-name {font:600 .96rem Georgia}
 .footer-release {font-size:.78rem;color:#59675e;font-variant-numeric:tabular-nums}
+.footer-updates {display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
+.footer-updates a,.release-home {display:inline-flex;align-items:center;min-height:40px;color:var(--green);font-weight:650;text-underline-offset:.2em}
+.footer-updates a {font-size:.82rem}
+.release-home {margin-left:auto;font-size:.9rem}
+.release-history {width:min(100% - 32px,700px);margin:clamp(26px,6vw,64px) auto 48px;word-break:keep-all;overflow-wrap:anywhere}
+.release-history h1 {margin:0 0 1.3rem;font-size:clamp(1.8rem,5vw,2.55rem);letter-spacing:-.055em}
+.release-entry {padding:22px 4px;border-bottom:1px solid var(--line)}
+.release-entry:first-of-type {padding:clamp(16px,4vw,28px);border:1px solid #c6d6c4;border-radius:12px;background:#eff4ea}
+.release-meta {display:flex;align-items:center;gap:10px;color:#53655b;font-size:.82rem;font-variant-numeric:tabular-nums}
+.release-meta strong {color:var(--green)}
+.release-entry h2 {margin:.45rem 0 .55rem;font-size:clamp(1.13rem,3vw,1.45rem);letter-spacing:-.035em}
+.release-entry p,.release-entry ul {margin:0;line-height:1.7}
+.release-entry ul {padding-left:1.25em}
+.release-entry li+li {margin-top:.45em}
 @media(max-width:650px) {
   .site-footer>div {align-items:flex-start;flex-direction:column}
 }

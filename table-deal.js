@@ -1,12 +1,11 @@
-import {applyAction as applyEngineAction, botObservation, createGame as deal, getView as project, pointsIn} from './engine.js';
+import {applyAction as applyEngineAction, botObservation, cardPoints, createGame as deal, getView as project, mighty} from './engine.js';
 import {canDeclareSetting, finishSettingFriendTrick} from './table-setting.js';
 import {roundScoringVersion, TABLE_SCORING_VERSION} from './table-scoring.js';
 import {withJokerStatus} from './table-joker.js';
 
 export {canDeclareSetting, resolveSetting} from './table-setting.js';
 
-// Limit retries if a faulty random source repeatedly returns an unusable deal
-// or a value rejected by the engine's unbiased shuffle.
+// Bound rejection sampling if the supplied source cannot complete an unbiased shuffle.
 function dealRandom(random) {
   let draws = 0;
   const sample = new Uint32Array(1);
@@ -18,24 +17,43 @@ function dealRandom(random) {
   };
 }
 
-function checkOpeningHands(state, random, scoringVersion) {
-  const {dealNo, firstSeat, rules} = state;
-  let misdealCount = 0;
-  while (state.hands.some(hand => pointsIn(hand) === 0)) {
-    misdealCount++;
-    state = deal({firstSeat, rules, random});
-  }
-  return Object.assign(state, {dealNo, misdealCount, scoringVersion});
+export function misdealPoints(hand) {
+  // Trump has not been named yet. The spade ace counts as -1 instead of +1.
+  return hand.reduce((total, card) => total + (card === mighty(null) ? -1 : cardPoints(card)), 0);
+}
+
+export function eligibleMisdealPoints(state, seat) {
+  if (state.phase !== 'bid' || state.bid?.points === 20 || seat !== state.turn ||
+      state.bidHistory.some(entry => entry.seat === seat)) return null;
+  const points = misdealPoints(state.hands[seat]);
+  return points <= 0 ? points : null;
 }
 
 export function createGame(options = {}) {
   const random = dealRandom(options.random);
-  return checkOpeningHands(deal({...options, random}), random, TABLE_SCORING_VERSION);
+  return Object.assign(deal({...options, random}), {misdealCount:0, scoringVersion:TABLE_SCORING_VERSION});
 }
 
 function applySingleAction(state, seat, action, randomSource) {
+  if (action?.type === 'misdeal') {
+    const points = eligibleMisdealPoints(state, seat);
+    if (points === null || action.dealNo !== state.dealNo || 'redeal' in action) {
+      throw new Error('현재 손패에서는 딜미스를 선택할 수 없습니다.');
+    }
+    const lastMisdeal = {dealNo:state.dealNo, seat, hand:[...state.hands[seat]], points};
+    const next = deal({firstSeat:state.firstSeat, rules:state.rules ?? project(state, seat).rules, random:dealRandom(randomSource)});
+    return Object.assign(state, next, {dealNo:state.dealNo + 1, misdealCount:(state.misdealCount ?? 0) + 1,
+      scoringVersion:roundScoringVersion(state), redealReason:'misdeal', lastMisdeal});
+  }
   if (state.settingAwaitingFriend && state.trick.length === 4) {
     return finishSettingFriendTrick(state, seat, action);
+  }
+  if (state.phase === 'bid' && action?.type === 'bid' && action.points === 20) {
+    // At a live table a maximum bid has no challengers. Use the engine’s
+    // normal award and kitty transfer, then preserve the seats' actual passes.
+    const closing = {...state, passed:state.passed.map((_, index) => index !== seat)};
+    applyEngineAction(closing, seat, action);
+    return Object.assign(state, closing, {passed:state.passed});
   }
   if (state.phase !== 'bid' || state.bid || action?.type !== 'pass') {
     return applyEngineAction(state, seat, action);
@@ -45,7 +63,12 @@ function applySingleAction(state, seat, action, randomSource) {
   const next = {...state, passed: [...state.passed], bidHistory: [...state.bidHistory]};
   const random = dealRandom(randomSource);
   applyEngineAction(next, seat, action, random);
-  return Object.assign(state, next.dealNo !== state.dealNo ? checkOpeningHands(next, random, roundScoringVersion(state)) : next);
+  if (next.dealNo !== state.dealNo) {
+    next.redealReason = 'allPass';
+    next.lastMisdeal = null;
+    next.scoringVersion = roundScoringVersion(state);
+  }
+  return Object.assign(state, next);
 }
 
 export function applyAction(state, seat, action, randomSource, history) {
@@ -60,7 +83,7 @@ export function applyAction(state, seat, action, randomSource, history) {
     if (history) history.push(...entries);
     return Object.assign(state, next);
   }
-  const observation = history && getTableBotObservation(state, seat);
+  const observation = history && action?.type !== 'misdeal' && getTableBotObservation(state, seat);
   const result = applySingleAction(state, seat, action, randomSource);
   if (observation && state.dealNo === observation.dealNo) {
     const entry = {observation};
@@ -71,7 +94,16 @@ export function applyAction(state, seat, action, randomSource, history) {
 }
 
 export function getTableBotObservation(state, seat) {
-  return {...withJokerStatus(botObservation(state, seat)), scoringVersion:roundScoringVersion(state)};
+  return withPrivateMisdeal(state, {...withJokerStatus(botObservation(state, seat)), scoringVersion:roundScoringVersion(state)});
+}
+
+function withPrivateMisdeal(state, view) {
+  const points = eligibleMisdealPoints(state, view.seat);
+  if (points !== null) {
+    view.choices.misdeal = true;
+    view.misdealPoints = points;
+  }
+  return view;
 }
 
 export function getView(state, seat, settingAvailable = false) {
@@ -81,7 +113,7 @@ export function getView(state, seat, settingAvailable = false) {
     // to new clients. Legacy clients continue to submit the two choices separately.
     view.choices.discardFriends = project({...state, phase:'friend'}, seat).choices.friends;
   }
-  return withTableRules(state, view, settingAvailable);
+  return withTableRules(state, withPrivateMisdeal(state, view), settingAvailable);
 }
 
 export function getSpectatorView(state) {
@@ -96,6 +128,14 @@ export function getSpectatorView(state) {
     call, trick, trickNo, lastTrick, result, scores, captured});
 }
 
+// The replacement deck already exists on the authority. Only the declared
+// (discarded) hand is visible while the table is showing it.
+export function concealNextDeal(view) {
+  const {misdealPoints, ...publicDeal} = view;
+  return {...publicDeal, hand:[], turn:null, misdealRevealPending:true,
+    choices:{canPass:false,bids:[],discard:false,contracts:[],friends:[],plays:[]}};
+}
+
 function withTableRules(state, view, settingAvailable = false) {
   if (state.phase === 'play' || state.result?.setting) {
     view.choices.canDeclareSetting = settingAvailable === true && canDeclareSetting(state, view.seat);
@@ -104,6 +144,10 @@ function withTableRules(state, view, settingAvailable = false) {
   }
   if (state.result?.setting?.success === false) {
     view.settingPenaltyCards = state.settingOppositionPile.slice();
+  }
+  if (state.redealReason) view.redealReason = state.redealReason;
+  if (state.lastMisdeal && state.phase === 'bid' && !state.bidHistory.length) {
+    view.lastMisdeal = structuredClone(state.lastMisdeal);
   }
   return {...view, misdealCount: state.misdealCount ?? 0, scoringVersion: roundScoringVersion(state)};
 }

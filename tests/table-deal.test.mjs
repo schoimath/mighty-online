@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createGame as rawDeal, DECK, getView as rawView, pointsIn} from '../engine.js';
+import {createGame as rawDeal, DECK, pointsIn} from '../engine.js';
 import {rngFor} from '../lab/game.js';
-import {applyAction, createGame, getSpectatorView, getTableBotObservation, getView} from '../table-deal.js';
+import {applyAction, createGame, getSpectatorView, getTableBotObservation, getView, misdealPoints} from '../table-deal.js';
 import {LEGACY_TABLE_SCORING_VERSION, TABLE_SCORING_VERSION} from '../table-scoring.js';
 
 function pass(game, random) {
@@ -61,43 +61,99 @@ test('discard choices are private and invalid combined preparations leave the or
   }
 });
 
-test('all five original ten-card hands must contain a point; joker alone cannot prevent a misdeal', () => {
-  const seeds = [99, 575, 192, 84, 66];
-  for (const [seat, seed] of seeds.entries()) {
-    const random = rngFor(seed);
-    let expected = rawDeal({random});
-    assert.equal(pointsIn(expected.hands[seat]), 0);
-    if (seed === 66) assert.ok(expected.hands[seat].includes('JK'));
-    let discarded = 0;
-    while (expected.hands.some(hand => !pointsIn(hand))) {
-      discarded++;
-      expected = rawDeal({random});
+test('misdeal points are separate from captured points and only offered privately on the first bid', () => {
+  assert.equal(misdealPoints(['SA','JK','D2']), -1);
+  assert.equal(misdealPoints(['SA','D10','JK']), 0);
+  assert.equal(misdealPoints(['DA','JK']), 1);
+  assert.equal(misdealPoints(['S10','HJ','DQ','CK','HA']), 5);
+  assert.equal(pointsIn(['SA','D10','JK']), 2);
+  for (const [seat, seed] of [99,575,192,84,66].entries()) {
+    const game = createGame({firstSeat:seat, random:rngFor(seed)});
+    assert.deepEqual(game.hands, rawDeal({random:rngFor(seed)}).hands);
+    assert.equal(game.misdealCount, 0);
+    assert.equal(getView(game,seat).misdealPoints, 0);
+    assert.equal(getTableBotObservation(game,seat).choices.misdeal, true);
+    for (const viewer of [getSpectatorView(game), getView(game,(seat+1)%5)]) {
+      assert.equal(viewer.misdealPoints, undefined);
+      assert.equal(viewer.choices.misdeal, undefined);
     }
-    const live = createGame({firstSeat: seat, random: rngFor(seed)});
-    assert.equal(live.firstSeat, seat);
-    assert.equal(live.turn, seat);
-    assert.equal(live.dealNo, 1);
-    assert.equal(live.misdealCount, discarded);
-    assert.deepEqual(live.hands, expected.hands);
-    assert.deepEqual(live.kitty, expected.kitty);
-    for (let viewer = 0; viewer < 5; viewer++) {
-      const {misdealCount, scoringVersion, ...visible} = getView(live, viewer);
-      assert.equal(misdealCount, discarded);
-      assert.equal(scoringVersion, TABLE_SCORING_VERSION);
-      assert.deepEqual(visible, rawView(live, viewer));
-    }
+    assert.throws(() => applyAction(game,(seat+1)%5,{type:'misdeal',dealNo:1}));
   }
+  const game = createGame({random:rngFor(0)}), before = structuredClone(game);
+  assert.throws(() => applyAction(game,0,{type:'misdeal',dealNo:1}));
+  assert.deepEqual(game, before);
 });
 
-test('a single ten or ace qualifies, and consecutive misdeals are all discarded', () => {
-  for (const [seed, onePoint] of [[0, card => card.endsWith('10')], [14, card => card === 'SA']]) {
-    const game = createGame({random: rngFor(seed)});
-    assert.equal(game.misdealCount, 0);
-    assert.ok(game.hands.some(hand => pointsIn(hand) === 1 && hand.some(onePoint)));
+test('eligible players bid directly, preserving the other players’ first-turn choices', () => {
+  const game = createGame({firstSeat:2,random:rngFor(465)});
+  const hands = structuredClone(game.hands);
+  for (const invalid of [{redeal:false,dealNo:1}, {}, {dealNo:2}]) {
+    assert.throws(() => applyAction(game,2,{type:'misdeal',...invalid}));
   }
-  const game = createGame({random: rngFor(698)});
-  assert.ok(game.misdealCount >= 2);
-  assert.equal(new Set([...game.hands.flat(), ...game.kitty]).size, 53);
+  assert.equal(getView(game,2).choices.misdeal, true);
+  applyAction(game,2,{type:'bid',points:14,suit:'H'});
+  assert.equal(game.turn, 3);
+  assert.deepEqual(game.hands, hands);
+  assert.deepEqual(game.bidHistory, [{seat:2,points:14,suit:'H'}]);
+  assert.throws(() => applyAction(game,2,{type:'misdeal',dealNo:1}));
+  pass(game);
+  assert.equal(getView(game,4).choices.misdeal, true);
+  applyAction(game,4,{type:'bid',points:15,suit:'H'});
+  pass(game); pass(game); pass(game);
+  assert.equal(game.phase, 'discard');
+  assert.equal(game.declarer, 4);
+  const repeat = createGame({firstSeat:0,random:rngFor(99)});
+  applyAction(repeat,0,{type:'bid',points:14,suit:'H'});
+  applyAction(repeat,1,{type:'bid',points:15,suit:'H'});
+  pass(repeat); pass(repeat); pass(repeat);
+  assert.equal(repeat.turn, 0);
+  assert.equal(getView(repeat,0).choices.misdeal, undefined);
+});
+
+test('a declaration replaces every hand and the kitty, erases earlier bids, and keeps the opening seat', () => {
+  const game = createGame({firstSeat:2,random:rngFor(465), rules:{minBid:16}});
+  applyAction(game,2,{type:'bid',points:16,suit:'H'});
+  pass(game);
+  const declared = [...game.hands[4]];
+  const history = [], expected = rawDeal({random:rngFor(192)});
+  applyAction(game,4,{type:'misdeal',dealNo:1},rngFor(192),history);
+  assert.deepEqual(game.hands, expected.hands);
+  assert.deepEqual(game.kitty, expected.kitty);
+  assert.deepEqual(game.bidHistory, []);
+  assert.equal(game.bid, null);
+  assert.deepEqual(game.passed, Array(5).fill(false));
+  assert.deepEqual(history, []);
+  assert.deepEqual([game.turn, game.firstSeat, game.dealNo, game.misdealCount, game.rules.minBid], [2,2,2,1,16]);
+  assert.equal(getSpectatorView(game).redealReason, 'misdeal');
+  for (const viewer of [getSpectatorView(game), ...game.hands.map((_,s) => getView(game,s))]) {
+    assert.deepEqual(viewer.lastMisdeal, {seat:4,dealNo:1,points:0,hand:declared});
+    viewer.lastMisdeal.hand.pop();
+    assert.deepEqual(game.lastMisdeal.hand, declared);
+  }
+  assert.equal(getTableBotObservation(game,2).lastMisdeal, undefined);
+  assert.equal(getView(game,2).choices.misdeal, true);
+  assert.throws(() => applyAction(game,2,{type:'misdeal',dealNo:1}));
+  applyAction(game,2,{type:'misdeal',dealNo:2},rngFor(0));
+  assert.deepEqual([game.turn, game.dealNo, game.misdealCount], [2,3,2]);
+});
+
+test('a 20 bid ends the auction before the next player can claim a misdeal, while 19 leaves their option open', () => {
+  for (const suit of ['H','N']) {
+    const game = createGame({firstSeat:1,random:rngFor(465)}), kitty = [...game.kitty];
+    applyAction(game,1,{type:'bid',points:20,suit});
+    assert.deepEqual([game.phase, game.declarer, game.turn, game.hands[1].length], ['discard',1,1,13]);
+    assert.deepEqual(game.knownKitty, kitty);
+    assert.deepEqual(game.passed, Array(5).fill(false));
+    assert.deepEqual(game.bidHistory, [{seat:1, points:20, suit}]);
+    assert.equal(getView(game,2).choices.misdeal, undefined);
+    assert.throws(() => applyAction(game,2,{type:'misdeal',dealNo:1}));
+  }
+  const game = createGame({firstSeat:1,random:rngFor(465)});
+  applyAction(game,1,{type:'bid',points:19,suit:'H'});
+  assert.equal(getView(game,2).choices.misdeal, true);
+  // A still-open 20 from an older server does not grant new redraw rights.
+  game.bid.points = 20;
+  assert.equal(getView(game,2).choices.misdeal, undefined);
 });
 
 test('an all-pass auction checks the next deal and rotates the opening seat exactly once', () => {
@@ -109,9 +165,10 @@ test('an all-pass auction checks the next deal and rotates the opening seat exac
   assert.equal(game.dealNo, 2);
   assert.equal(game.firstSeat, 0);
   assert.equal(game.turn, 0);
-  assert.ok(game.misdealCount > 0);
+  assert.equal(game.misdealCount, 0);
   assert.equal(game.scoringVersion, TABLE_SCORING_VERSION);
-  assert.ok(game.hands.every(hand => pointsIn(hand) >= 1));
+  assert.equal(getSpectatorView(game).redealReason, 'allPass');
+  assert.ok(game.hands.some(hand => misdealPoints(hand) <= 0));
   assert.equal(game.rules.minBid, 16);
   assert.equal(game.rules.allowLastJoker, true);
   assert.deepEqual(game.bidHistory, []);
@@ -121,7 +178,7 @@ test('an all-pass auction checks the next deal and rotates the opening seat exac
   assert.equal(game.turn, 1);
 });
 
-test('restored unversioned hands keep their original scoring even after a forced redeal', () => {
+test('restored unversioned hands retain their scoring version across all-pass and requested redeals', () => {
   const random = rngFor(67);
   const restored = createGame({firstSeat:4, random});
   delete restored.scoringVersion;
@@ -129,20 +186,26 @@ test('restored unversioned hands keep their original scoring even after a forced
   assert.equal(getSpectatorView(restored).scoringVersion, LEGACY_TABLE_SCORING_VERSION);
   assert.equal(getTableBotObservation(restored,0).scoringVersion, LEGACY_TABLE_SCORING_VERSION);
   for (let n = 0; n < 5; n++) pass(restored, random);
-  assert.ok(restored.misdealCount > 0);
+  assert.equal(restored.misdealCount, 0);
+  for (let n = 0; n < 4; n++) pass(restored);
+  applyAction(restored,4,{type:'misdeal',dealNo:restored.dealNo},random);
+  assert.equal(restored.misdealCount, 1);
   assert.equal(restored.scoringVersion, LEGACY_TABLE_SCORING_VERSION);
   assert.equal(getSpectatorView(createGame({random})).scoringVersion, TABLE_SCORING_VERSION);
 });
 
 test('a broken random source cannot loop forever or partially commit the final pass', () => {
-  for (const value of [0.039, 1 - Number.EPSILON, 1, NaN]) {
+  for (const value of [1 - Number.EPSILON, 1, NaN]) {
     assert.throws(() => createGame({random: () => value}), /난수|섞지/);
   }
   const game = createGame({random: rngFor(0)});
   for (let n = 0; n < 4; n++) pass(game);
   const before = structuredClone(game);
-  assert.throws(() => pass(game, () => 0.039), /섞지/);
+  assert.throws(() => pass(game, () => 1), /난수/);
   assert.deepEqual(game, before);
   pass(game, rngFor(14));
   assert.equal(game.dealNo, 2);
+  const pending = createGame({random:rngFor(99)}), original = structuredClone(pending);
+  assert.throws(() => applyAction(pending,0,{type:'misdeal',dealNo:1},() => NaN), /난수/);
+  assert.deepEqual(pending, original);
 });

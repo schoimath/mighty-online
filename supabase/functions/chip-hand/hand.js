@@ -1,12 +1,12 @@
 import {validateRules} from '../../../engine.js';
-import {applyAction, canDeclareSetting, createGame, getSpectatorView, getTableBotObservation, getView, resolveSetting} from '../../../table-deal.js';
+import {applyAction, canDeclareSetting, concealNextDeal, createGame, getSpectatorView, getTableBotObservation, getView, resolveSetting} from '../../../table-deal.js';
 import {analyzeSetting} from '../../../table-claim.js';
 import {shouldDeclareSetting} from '../../../bot-setting.js';
 import {roundScoringVersion, settlements} from '../../../table-scoring.js';
 import {handSeries} from '../../../table-series.js';
 import {jokerWasPlayed, withJokerStatus} from '../../../table-joker.js';
 import {createTableRunner, hasSeatMemory, isExternalModel, isModelId, memoryForReplacement} from '../../../lab/table-agents.js';
-import {botTurnDelay, HUMAN_TURN_MS, normalizeGameSpeed, paceMultiplier, THINKING_TIME_MS} from '../../../table-timing.js';
+import {botTurnDelay, HUMAN_TURN_MS, MISDEAL_REVEAL_MS, normalizeGameSpeed, paceMultiplier, THINKING_TIME_MS} from '../../../table-timing.js';
 
 const RECONNECT_MS = 120_000;
 const CATCHUP_BUDGET_MS = 120;
@@ -69,6 +69,10 @@ function turnDeadline(state) {
   return state.round.result || state.bots[state.round.turn] ? null : state.turnDeadline ?? null;
 }
 
+function revealUntil(state) {
+  return state.round.lastMisdeal?.until ?? 0;
+}
+
 // A lone participant can disconnect with nobody left to report it. The
 // connection lease is independent of the time allowed for their decision.
 function updateSoloPresence(state, now) {
@@ -86,10 +90,11 @@ function scheduleTurn(state, now, botTime = now, previousSeat) {
     const seat = previousSeat ?? g.turn;
     banks[seat] = Math.max(0, Math.min(banks[seat], remaining));
   }
-  state.turnDeadline = !g.result && !state.bots[g.turn] ? now + banks[g.turn] + HUMAN_TURN_MS : null;
+  const hold = revealUntil(state);
+  state.turnDeadline = !g.result && !state.bots[g.turn] ? Math.max(now, hold) + banks[g.turn] + HUMAN_TURN_MS : null;
   if (g.result) state.dueAt = null;
   else if (!state.bots[g.turn]) state.dueAt = Math.min(state.turnDeadline, state.soloPresenceUntil ?? Infinity);
-  else state.dueAt = botTime + botTurnDelay(g, state.pace, {showRedeal:false});
+  else state.dueAt = Math.max(botTime, hold) + botTurnDelay(g, state.pace, {showRedeal:false});
 }
 
 function createState(spec, manifest, now) {
@@ -126,11 +131,17 @@ function present(row, id, now) {
   const owner = id ? row.seats.indexOf(id) : -1;
   const seat = owner >= 0 && !state.bots[owner] ? owner : -1;
   const seenJoker = jokerWasPlayed(round);
-  const publicGame = (id === row.host || seat < 0) ? withJokerStatus(getSpectatorView(round), seenJoker) : null;
-  const game = seat >= 0 ? withJokerStatus(getView(round, seat, settingProof(round, seat)?.success), seenJoker) : publicGame;
+  const hold = revealUntil(state), revealing = now < hold;
+  function project(view) {
+    if (revealing) return concealNextDeal(view);
+    delete view.lastMisdeal;
+    return withJokerStatus(view, seenJoker);
+  }
+  const publicGame = (id === row.host || seat < 0) ? project(getSpectatorView(round)) : null;
+  const game = seat >= 0 ? project(getView(round, seat, settingProof(round, seat)?.success)) : publicGame;
   if (game.phase === 'discard' && seat === game.declarer) game.incomingCards = [...round.knownKitty];
   const deltas = round.result ? settlements(round.result, round.bid.suit, roundScoringVersion(round)) : null;
-  const deadline = turnDeadline(state);
+  const deadline = revealing ? null : turnDeadline(state);
   const thinkingDeadline = deadline !== null && state.thinkingTime?.[round.turn] > 0 ? deadline - HUMAN_TURN_MS : null;
   const showBanks = !round.result && state.thinkingTime;
   const seatTimeBanks = state.bots.map((bot, i) => {
@@ -143,7 +154,7 @@ function present(row, id, now) {
   return {handId:row.hand, room:row.room, revision:row.revision, seat, game, bots:state.bots,
     ...(state.series ? {series:state.series} : {}),
     names:state.names.map((_, i) => nameAt(row, i)), seatBalances, models:state.models, firstSeat:state.firstSeat, pace:normalizeGameSpeed(state.pace),
-    autoPlay:true, dueAt:deadline ?? state.dueAt, turnDeadline:deadline, serverNow:now, lastTimedAction:state.lastTimedAction ?? null,
+    autoPlay:true, dueAt:revealing ? hold : deadline ?? state.dueAt, turnDeadline:deadline, serverNow:now, lastTimedAction:state.lastTimedAction ?? null,
     thinkingDeadline, seatTimeBanks, timeBankMs:state.thinkingTime ? THINKING_TIME_MS : 0,
     deltas, ...(owner >= 0 && deltas ? {myDelta:deltas[owner], mySettlementSeat:owner} : {}),
     ...(id === row.host ? {publicGame} : {})};
@@ -172,9 +183,10 @@ function move(row, action, now, memory = null, botTime = now) {
     resolveSetting(r, seat, proof);
   } else {
     applyAction(r, seat, action, undefined, track ? s.history[seat] : undefined);
+    if (action.type === 'misdeal') Object.assign(r.lastMisdeal, {name, until:now + MISDEAL_REVEAL_MS});
     if (!track && memory !== null) s.memory[seat] = memory;
     if (r.dealNo !== before) {
-      // An all-pass auction reshuffles inside this hand. External S/P seats
+      // A shuffle during the auction stays inside this hand. External S/P seats
       // retain the same lifetime as G; the native GRU restarts at the deal.
       s.memory = s.memory.map((value, index) => isExternalModel(s.models[index]) ? value : null);
       s.history = Array.from({length:5}, () => []);
@@ -193,7 +205,7 @@ function advanceDue(row, now, catchup) {
   const allBots = s.bots.every(Boolean);
   const finishing = s.finishUnattended === true && allBots;
   let due = s.dueAt;
-  if (s.round.result || due > now) return false;
+  if (s.round.result || due > now || now < revealUntil(s)) return false;
   // The clock only replays elapsed turns. An account explicitly closing an
   // all-AI hand also waives the pauses between moves. Persist a bounded batch
   // so expensive bot decisions or repeated redeals can resume on another call.
@@ -215,9 +227,9 @@ function advanceDue(row, now, catchup) {
       : run({modelId:s.models[seat], view, memory});
     move(row, next.action, now, next.memory, catchup && !finishing && !assisted ? due : now);
     if (assisted) s.lastTimedAction = {seat, revision:row.revision + 1};
-    if (finishing && !s.round.result) s.dueAt = now;
+    if (finishing && !s.round.result) s.dueAt = Math.max(now, revealUntil(s));
     due = s.dueAt;
-    if (performance.now() >= deadline) break;
+    if (now < revealUntil(s) || performance.now() >= deadline) break;
   }
   return true;
 }
@@ -246,7 +258,8 @@ async function restoreFixedClock(row, save, now) {
     state.autoPlay = true;
     state.thinkingTime ??= state.bots.map(bot => bot ? 0 : THINKING_TIME_MS);
     if (resume && !state.bots[state.round.turn]) {
-      state.turnDeadline = now + state.thinkingTime[state.round.turn] + (state.pausedOvertimeMs ?? HUMAN_TURN_MS);
+      state.turnDeadline = Math.max(now, revealUntil(state)) + state.thinkingTime[state.round.turn] +
+        (state.pausedOvertimeMs ?? HUMAN_TURN_MS);
       state.dueAt = state.turnDeadline;
     }
     if (missingPresence) updateSoloPresence(state, now);
@@ -271,8 +284,9 @@ async function changeTableSetting(row, input, save, now) {
     if (previousPace === input.pace) return row;
     check(retry < 4, '차례가 바뀌었습니다. 설정을 다시 선택해 주세요.', 409);
     if (state.bots[state.round.turn] && state.dueAt > now) {
-      const remaining = state.dueAt - now;
-      state.dueAt = now + Math.round(remaining * paceMultiplier(input.pace) / paceMultiplier(previousPace));
+      const start = Math.max(now, revealUntil(state));
+      const remaining = Math.max(0, state.dueAt - start);
+      state.dueAt = start + Math.round(remaining * paceMultiplier(input.pace) / paceMultiplier(previousPace));
     }
     state.pace = input.pace;
     preserveTurn(row);
@@ -365,7 +379,7 @@ export async function operateHand(input, accountId, db, now = Date.now(), playba
       }
       if (finish) {
         s.finishUnattended = true;
-        s.dueAt = now;
+        s.dueAt = Math.max(now, revealUntil(s));
       }
       row = await db.save(row);
     }
@@ -378,6 +392,7 @@ export async function operateHand(input, accountId, db, now = Date.now(), playba
          input.revision >= firstPlayableRevision(row) && input.revision <= row.revision; retry++) {
       check(retry < 4, '설정이 변경되고 있습니다. 잠시 후 카드를 다시 내 주세요.', 409);
       check(!row.state.bots[seat] && row.state.round.turn === seat, '지금은 내 차례가 아닙니다.');
+      check(now >= revealUntil(row.state), '딜미스 공개가 끝나면 공약할 수 있습니다.', 409);
       const deadline = turnDeadline(row.state);
       if (claiming) check(deadline === null || now < deadline, '세팅을 선언할 시간이 지났습니다.', 409);
       if (row.state.soloPresenceUntil != null) updateSoloPresence(row.state, now);

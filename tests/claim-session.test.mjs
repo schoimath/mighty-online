@@ -14,7 +14,6 @@ function openAsGuest() {
   const submit = action => room.act(room.round.turn, room.revision, action);
   submit({type:'pass'});
   submit({type:'bid', suit:'N', points:20});
-  for (let i = 0; i < 3; i++) submit({type:'pass'});
   submit({type:'discard', cards:room.view(1).game.hand.slice(0,3)});
   submit({type:'friend', kind:'none'});
   return room;

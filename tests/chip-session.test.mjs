@@ -683,6 +683,41 @@ test('a queued bid cannot pass for the player again after the server played the 
   } finally { reader.close(); }
 });
 
+test('a queued misdeal choice cannot be sent for a new deal on the same seat', async () => {
+  const handId = crypto.randomUUID(), calls = [];
+  const original = {handId,seat:0,revision:2,pace:'normal',publicGame:{},
+    game:{phase:'bid',turn:0,dealNo:1,choices:{misdeal:true}}};
+  const redrawn = {...original,revision:3,pace:'fast',game:{...original.game,dealNo:2}};
+  const reader = followChipHand(async req => { calls.push(req.op); return redrawn; },
+    handId,'view',() => {},assert.fail,original);
+  try {
+    reader.start();
+    const pace = reader.changePace('fast');
+    await Promise.all([pace, reader.act({type:'misdeal',dealNo:1})]);
+    assert.deepEqual(calls,['pace']);
+    assert.equal(reader.current.game.dealNo,2);
+  } finally { reader.close(); }
+});
+
+test('private cards arrive at reveal expiry on the same revision; a stale masked read cannot hide them again', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:20_000});
+  const handId = crypto.randomUUID(), seen = [];
+  const masked = {handId,seat:0,revision:6,serverNow:10_000,dueAt:13_000,
+    game:{phase:'bid',turn:null,dealNo:2,misdealRevealPending:true,hand:[],lastMisdeal:{until:13_000}}};
+  const open = {...masked,serverNow:13_000,game:{phase:'bid',turn:0,dealNo:2,hand:['SA']}};
+  const replies = [open,masked];
+  const reader = followChipHand(async () => replies.shift(),handId,'view',data => seen.push(data),assert.fail,masked);
+  try {
+    reader.start();
+    assert.equal(reader.localMisdealRevealUntil,23_000);
+    await reader.refresh();
+    assert.equal(reader.localMisdealRevealUntil,null);
+    await reader.refresh();
+    assert.deepEqual(seen,[masked,open]);
+    assert.equal(reader.current,open);
+  } finally { reader.close(); }
+});
+
 test('a truncated successful play response triggers a private read', async t => {
   const handId = crypto.randomUUID(), ops = [];
   const first = {handId,seat:1,revision:4,game:{phase:'play',turn:1,hand:['H8'],dealNo:1}};
