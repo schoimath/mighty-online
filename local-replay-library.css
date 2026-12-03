@@ -1,0 +1,36 @@
+.device-replays-btn {
+  flex:none; border:1px solid #b7c8b8; border-radius:7px; padding:.4rem .72rem;
+  background:#fffefa; color:#28563c; font-size:.85rem; font-weight:700; white-space:nowrap;
+}
+.device-replays-btn:hover,.device-replays-btn:focus-visible { border-color:#668570; background:#e9f0e6; }
+.device-replays-btn:active { transform:translateY(1px); }
+.modal.replay-library {
+  width:min(610px,calc(100% - 24px)); max-width:calc(100% - 24px);
+  max-height:85dvh; overscroll-behavior:contain;
+}
+.replay-library .modal-inner { padding:clamp(18px,4vw,30px); }
+.replay-library .replay-library-intro,.replay-library .replay-library-status { margin:.65em 0; font-size:.88rem; }
+.replay-library-status:empty { display:none; }
+.replay-library-tools,.replay-library-row-head,.replay-library-details {
+  display:flex; align-items:center; gap:.55rem; flex-wrap:wrap;
+}
+.replay-library-tools { justify-content:space-between; margin-top:1.15rem; font-size:.84rem; color:var(--muted); }
+.replay-library-entries { list-style:none; margin:.3rem 0 0; padding:0; }
+.replay-library-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center;
+  gap:.45rem; padding:.65rem 0; border-top:1px solid var(--line); }
+.replay-library-row-head time,.replay-library-details { color:var(--muted); font-size:.8rem; }
+.replay-library-details { margin-top:.18rem; column-gap:.65rem; row-gap:.17rem; }
+.replay-library-row .plain-button,.replay-library-confirm button,.replay-library-delete { font-size:.82rem; padding:.42rem .65rem; }
+.replay-library-delete { background:transparent; color:#8c4c44; border:1px solid #d9c9c4; border-radius:7px; }
+.replay-library-delete:hover,.replay-library-delete:focus-visible { background:#fff1ed; }
+.replay-library-tag { background:#eeeade; border-radius:4px; padding:.08rem .4rem; color:#64573c; }
+.replay-library-confirm { grid-column:1 / -1; display:flex; gap:.45rem; flex-wrap:wrap; align-items:center;
+  background:#f8f0e9; padding:.65rem; border-radius:6px; }
+.replay-library-confirm strong { flex:1 1 12em; font-size:.85rem; }
+.replay-library-bottom { text-align:center; }
+.replay-library-bottom .plain-button { margin-top:.7rem; }
+.replay-won { color:#2c6546; } .replay-lost,.replay-red-suit { color:#96483e; }
+@media (max-width:420px) {
+  .replay-library-row { column-gap:.3rem; }
+  .replay-library-row .plain-button,.replay-library-row .replay-library-delete { padding:.43rem .5rem; }
+}

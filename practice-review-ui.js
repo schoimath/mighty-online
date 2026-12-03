@@ -22,12 +22,14 @@ function playText(move) {
 }
 function stage(step) {
   const type = step.event.type;
+  if (type === 'snapshot') return '기록 재개';
   if (type === 'play' || type === 'claim') return step.trickNo + '트릭';
   return ({deal:'패 나눔',bid:'경매',pass:'경매',misdeal:'딜미스',discard:'카드 교환',friend:'프렌드 지정',result:'판 결과'})[type] ?? '';
 }
 function eventText(step,record) {
   const {event:e} = step, player = Number.isInteger(e.seat) ? name(record,e.seat) + ' · ' : '';
   switch (e.type) {
+    case 'snapshot': return '이 시점부터 확인된 기록이에요.';
     case 'deal': return e.reason === 'misdeal' ? '딜미스 후 새 패를 나눴어요.' : e.reason === 'allPass' ? '모두 패스해 새 패를 나눴어요.' : '첫 패를 나눴어요.';
     case 'bid': return player + bidText(e) + ' 공약';
     case 'pass': return player + '패스';
@@ -56,7 +58,7 @@ function reviewSeat(step,record,calls,offset) {
   const status = call ? (call.type === 'pass' ? '패스' : bidText(call)) : detail;
   const panel = `<div class="g-seat-head"><span class="g-avatar g-avatar-${seat}" aria-label="${seat + 1}번 자리">${esc(avatar)}</span><span class="g-seat-tag">
     <span class="g-seat-name" title="${esc(player)}">${esc(player)}${mine ? '<small>나</small>' : ''}</span>
-    <span class="g-seat-detail">${esc([status, step.counts[seat] + '장'].filter(Boolean).join(' · '))}</span></span></div>`;
+    <span class="g-seat-detail">${esc([status, Number.isInteger(step.counts[seat]) ? step.counts[seat] + '장' : ''].filter(Boolean).join(' · '))}</span></span></div>`;
   // Private role knowledge and a publicly covered pile need not coincide.
   const pile = seatPile(step,seat,{covered:step.captured[seat] === null});
   return `<div class="g-seat g-seat-${offset}${won ? ' g-trick-winner' : active ? ' g-seat-active' : ''}" data-seat="${seat}" data-seat-role="${role}" role="group" aria-label="${esc(player)} 자리">${panel}${pile}</div>`;
@@ -72,7 +74,7 @@ function settingLine(line) {
 function reviewBoard(step,record,calls) {
   const {event:e} = step, master = step.bid && mighty(step.bid.suit);
   let center = '', trick = '';
-  if (e.type === 'play') {
+  if (e.type === 'play' || (e.type === 'snapshot' && step.table?.length)) {
     const table = step.table;
     trick = '<div class="g-trick" aria-label="낸 순서">' + table.map(m => playedCardMarkup(m,{
       seat:step.seat,name:name(record,m.seat),master,
@@ -92,6 +94,7 @@ function reviewBoard(step,record,calls) {
 }
 
 function reviewHand(step) {
+  if (!Array.isArray(step.hands[step.seat])) return '<section class="g-hand review-hand" aria-label="내 손패"><div class="g-section-heading"><h3>내 손패</h3></div><p>이 시점의 손패는 기록되지 않았어요.</p></section>';
   const trump = step.bid?.suit, master = trump && mighty(trump);
   const call = trump && !step.jokerPlayed && (trump === 'C' ? 'S3' : 'C3');
   const cards = step.hands[step.seat] ?? [], incoming = step.phase === 'discard' ? step.kitty ?? [] : [];
@@ -115,14 +118,29 @@ export function practiceReviewMarkup(step,record,showAll,calls = []) {
   const status = `<header class="review-status review-event"><h3>${esc(eventText(step,record))}</h3>${e.assisted ? '<small>시간 초과로 AI가 선택</small>' : ''}${verdict}${tags ? '<div class="review-contract">' + tags + '</div>' : ''}</header>`;
   const extra = showAll ? '<section class="review-other-hands review-hands"><h3>다른 자리의 손패</h3>' +
     Array.from({length:4},(_,i) => (step.seat+i+1)%5).map(seat => `<div class="review-other-hand" data-review-hand-seat="${seat}"><b>${esc(name(record,seat))}</b><span>${step.counts[seat]}장</span><div class="review-cards">${(step.hands[seat] ?? []).map(cardChip).join('')}</div></div>`).join('') + '</section>' : '';
-  const details = (e.type === 'misdeal' ? cardList('공개한 손패',e.hand) : '') + cardList('바닥패',step.kitty) + cardList('묻은 패',step.discarded);
+  const observed = e.type === 'snapshot' ? (e.observedTricks ?? []).map(t =>
+    '<div class="review-card-line"><span>' + esc(t.number + '트릭') + '</span><div>' +
+    t.cards.map(m => '<span>' + esc(name(record,m.seat)) + ' ' + esc(playText(m)) + '</span>').join(' · ') +
+    (Number.isInteger(t.winner) ? '<strong>' + esc(name(record,t.winner)) + ' 획득</strong>' : '') + '</div></div>').join('') : '';
+  const bids = e.type === 'snapshot' && e.observedBids?.length ? '<div class="review-card-line"><span>공약 순서</span><div>' +
+    e.observedBids.map(b => esc(name(record,b.seat) + ' ' + (b.type === 'pass' ? '패스' : bidText(b)))).join(' → ') + '</div></div>' : '';
+  const details = bids + observed + (e.type === 'misdeal' ? cardList('공개한 손패',e.hand) : '') + cardList('바닥패',step.kitty) + cardList('묻은 패',step.discarded);
   return status + reviewBoard(step,record,calls) + reviewHand(step) + (details ? '<section class="review-details">' + details + '</section>' : '') + extra;
 }
 
 // Create a fresh dialog on each visit so the all-hands toggle never carries over.
 export function openPracticeReview(container,record,onOpen) {
+  return openReview(container,record,onOpen,true);
+}
+
+export function openPersonalReview(container,record,onOpen) {
+  if (record?.kind !== 'official-personal' || record.format !== 1 || record.status !== 'complete') return;
+  return openReview(container,record,onOpen,false);
+}
+
+function openReview(container,record,onOpen,practice) {
   if (!record?.steps?.length || container.querySelector('.g-practice-review[open]')) return;
-  const personal = record.steps.map((_,i) => practiceReplayStep(record,i));
+  const personal = practice ? record.steps.map((_,i) => practiceReplayStep(record,i)) : record.steps;
   if (!personal.every(Boolean) || personal.at(-1).event.type !== 'result') return;
   const last = personal.length - 1, jumps = [];
   let previous;
@@ -134,9 +152,9 @@ export function openPracticeReview(container,record,onOpen) {
   const dialog = document.createElement('dialog');
   dialog.className = 'modal g-practice-review';
   dialog.setAttribute('aria-labelledby','practice-review-title');
-  dialog.innerHTML = `<header class="review-head"><div><small>연습 대국</small><h2 id="practice-review-title">이 판 복기</h2></div><button type="button" data-review-close>결과로</button></header>
+  dialog.innerHTML = `<header class="review-head"><div><small>${practice ? '연습 대국' : '정식 대국 · 내 자리 시점'}</small><h2 id="practice-review-title">이 판 복기</h2></div><button type="button" data-review-close>${practice ? '결과로' : '목록으로'}</button></header>
     <div class="review-tools"><label>장면 이동 <select data-review-jump>${jumps.map(([i,s]) => '<option value="' + i + '">' + esc(s) + '</option>').join('')}</select></label>
-    <label class="review-vision" title="다섯 자리의 손패와 덮인 점수 카드를 함께 봅니다."><input type="checkbox" data-review-all aria-description="선택하면 다섯 자리의 손패와 덮인 점수 카드까지 보입니다."> 모두의 패 보기</label></div>
+    ${practice ? '<label class="review-vision" title="다섯 자리의 손패와 덮인 점수 카드를 함께 봅니다."><input type="checkbox" data-review-all aria-description="선택하면 다섯 자리의 손패와 덮인 점수 카드까지 보입니다."> 모두의 패 보기</label>' : record.partial ? '<small>일부 장면만 저장된 판입니다.</small>' : ''}</div>
     <div class="review-scroll"><div class="review-body"></div></div>
     <nav class="review-nav" aria-label="복기 순서"><div class="review-progress"><output aria-live="polite" aria-atomic="true"></output><input type="range" min="0" max="${last}" step="1" value="0" aria-label="복기 위치"></div>
     <div class="review-turns"><button type="button" data-review-dir="-1">← 이전 수</button><button type="button" data-review-dir="1">다음 수 →</button></div></nav>`;
@@ -146,7 +164,7 @@ export function openPracticeReview(container,record,onOpen) {
   let index = 0;
   function draw(i) {
     index = Math.max(0,Math.min(last,i));
-    const step = all.checked ? practiceReplayStep(record,index,{showAll:true}) : personal[index];
+    const step = all?.checked ? practiceReplayStep(record,index,{showAll:true}) : personal[index];
     const label = stage(step) + ' · ' + (index+1) + ' / ' + personal.length;
     const calls = [];
     if (['deal','bid','pass','misdeal'].includes(step.event.type)) {
@@ -155,7 +173,7 @@ export function openPracticeReview(container,record,onOpen) {
         if (e.type === 'bid' || e.type === 'pass') calls[e.seat] ??= e;
       }
     }
-    body.innerHTML = practiceReviewMarkup(step,record,all.checked,calls);
+    body.innerHTML = practiceReviewMarkup(step,record,Boolean(all?.checked),calls);
     output.textContent = label;
     const announcement = document.createElement('span');
     announcement.className = 'visually-hidden';
@@ -173,7 +191,7 @@ export function openPracticeReview(container,record,onOpen) {
   dialog.addEventListener('close',() => dialog.remove(),{once:true});
   jump.onchange = () => draw(Number(jump.value));
   range.oninput = () => draw(Number(range.value));
-  all.onchange = () => draw(index);
+  if (all) all.onchange = () => draw(index);
   back.onclick = () => draw(index-1);
   next.onclick = () => draw(index+1);
   dialog.addEventListener('keydown',event => {
@@ -186,4 +204,5 @@ export function openPracticeReview(container,record,onOpen) {
   container.append(dialog);
   dialog.showModal();
   onOpen?.(dialog);
+  return dialog;
 }

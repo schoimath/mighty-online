@@ -19,6 +19,9 @@ import {rememberRoom, roomPreferences} from './room-preferences.js';
 import {accountClient} from './account-client.js';
 import {setupChipLeaderboard} from './chip-leaderboard.js';
 import {setupAccountUI} from './account-ui.js';
+import {createPersonalReplayRecorder} from './personal-replay-recorder.js';
+import {createLocalReplayLibrary, openLocalReplayLibrary, closeLocalReplayLibrary} from './local-replay-library.js';
+import {openPersonalReview} from './practice-review-ui.js';
 import {accountIdValid, callChipService, chipManifest, consentWindow, followChipHand, offeredSeat} from './chip-play.js';
 
 const $ = id => document.getElementById(id);
@@ -89,6 +92,36 @@ let departureHand = null, departureTimer;
 let paceRequest = null;
 let lastAccount = null, settledChipHand = null;
 let accountUI;
+const replayOwner = () => accountClient.state.user?.id ?? null;
+const localReplays = createLocalReplayLibrary();
+const personalRecorder = createPersonalReplayRecorder(localReplays,replayOwner,() =>
+  toast('기기 저장 공간에 리플레이를 남기지 못했어요. 브라우저 저장 설정과 남은 공간을 확인해 주세요.'));
+let personalDialog = null;
+$('local-replays-btn').onclick = async () => {
+  const owner = replayOwner();
+  if (!owner) { accountUI.open('로그인하면 이 브라우저에 저장한 내 대국을 다시 볼 수 있어요.'); return; }
+  await personalRecorder.flush();
+  if (owner !== replayOwner()) return;
+  openLocalReplayLibrary(localReplays,replayOwner,record => {
+    if (owner !== replayOwner() || personalDialog?.open) return;
+    const portal = document.createElement('div');
+    portal.className = 'g-screen';
+    portal.style.display = 'contents';
+    document.body.append(portal);
+    try {
+      const dialog = openPersonalReview(portal,record);
+      if (!dialog) { toast('이 리플레이를 열 수 없어요.'); portal.remove(); return; }
+      personalDialog = dialog;
+      dialog.addEventListener('close',() => {
+        if (personalDialog === dialog) personalDialog = null;
+        portal.remove();
+      },{once:true});
+    } catch {
+      portal.remove();
+      toast('이 리플레이를 열 수 없어요.');
+    }
+  });
+};
 const nextRound = createNextRoundTimer({
   onStart:key => key === resultKey() ? startRound() : false,
   onError:error => toast(error.message),
@@ -175,6 +208,9 @@ function onAccount(state) {
   if (!state.ready) return;
   const id = state.user?.id ?? null;
   if (id === lastAccount) return;
+  personalDialog?.close();
+  closeLocalReplayLibrary();
+  personalRecorder.forget();
   clearTimeout(activeTimer);
   activeRead = settlingHand = null;
   setActiveHand(null);
@@ -225,9 +261,11 @@ function trackChipHand(handId, initial = null, hintRevision) {
   chipReader?.close();
   const watch = mode === 'spectate' || !accountClient.state.user || (mode !== 'resume' &&
     (authority ? authority.hostSeat < 0 && inheritedHand === handId : snapshot?.spectator));
+  const participantOwner = watch || mode === 'practice' ? null : replayOwner();
   let lastSeatBalance, lastSeenRevision;
   const reader = followChipHand(chipRequest, handId, watch ? 'watch' : 'view', (data, balancesOnly, settingsOnly) => {
     if (reader !== chipReader) return;
+    if (!balancesOnly && !settingsOnly) personalRecorder.accept(participantOwner,data);
     const timed = data.lastTimedAction;
     if (lastSeenRevision !== undefined && !data.game.result && data.seat >= 0 &&
         timed?.seat === data.seat && timed.revision > lastSeenRevision) {
