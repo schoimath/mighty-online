@@ -1,26 +1,24 @@
 import {mighty} from './engine.js';
 import {practiceReplayStep} from './practice-replay.js';
+import {seatPile} from './score-ui.js';
+import {cardFace, cardName, escapeHtml as esc, jokerCallBadge, mightyBadge, playedCardMarkup, suitInfo, tableHandOrder} from './table-card-face.js';
 
-const marks = {S:'♠', H:'♥', D:'♦', C:'♣', N:'NT'};
-const suits = {S:'스페이드', H:'하트', D:'다이아몬드', C:'클로버', N:'노기루다'};
-const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
-const shortCard = card => card === 'JK' ? '★ 조커' : (marks[card[0]] ?? '') + card.slice(1);
-const longCard = card => card === 'JK' ? '조커' : suits[card[0]] + ' ' + card.slice(1);
+const shortCard = card => card === 'JK' ? '★ 조커' : suitInfo[card[0]][0] + card.slice(1);
 const name = (record,seat) => record.names[seat] || ((seat + 1) + '번 자리');
-const bidText = bid => marks[bid.suit] + ' ' + bid.points + '점';
+const bidText = bid => suitInfo[bid.suit][0] + ' ' + bid.points + '점';
 
 function cardChip(card) {
   const red = card[0] === 'H' || card[0] === 'D';
-  return `<span class="review-card${red ? ' red' : card === 'JK' ? ' joker' : ''}" aria-label="${esc(longCard(card))}">${esc(shortCard(card))}</span>`;
+  return `<span class="review-card${red ? ' red' : card === 'JK' ? ' joker' : ''}" aria-label="${esc(cardName(card))}">${esc(shortCard(card))}</span>`;
 }
 function callText(call,trump) {
   if (call.kind === 'first') return '초구 프렌드';
   if (call.kind === 'none') return '노프렌드';
-  return (call.card === mighty(trump) ? '마이티' : longCard(call.card)) + ' 프렌드';
+  return (call.card === mighty(trump) ? '마이티' : cardName(call.card)) + ' 프렌드';
 }
 function playText(move) {
   return [shortCard(move.card), ...(move.jokerCall ? ['조커콜'] : []),
-    ...(move.suit ? [suits[move.suit] + ' 요구'] : [])].join(' · ');
+    ...(move.suit ? [suitInfo[move.suit][1] + ' 요구'] : [])].join(' · ');
 }
 function stage(step) {
   const type = step.event.type;
@@ -47,33 +45,78 @@ function cardList(label,cards) {
   return cards?.length ? `<div class="review-card-line"><span>${esc(label)}</span><div>${cards.map(cardChip).join('')}</div></div>` : '';
 }
 
+function reviewSeat(step,record,calls,offset) {
+  const seat = (step.seat + offset) % 5, player = name(record,seat), mine = seat === step.seat;
+  const role = step.declarer === seat ? 'declarer' : step.friendKnown && step.friend === seat ? 'friend' :
+    step.phase === 'result' ? 'opposition' : '';
+  const won = step.event.type === 'play' && step.winner === seat;
+  const active = !Number.isInteger(step.winner) && step.turn === seat && step.phase !== 'result';
+  const call = calls[seat], detail = role === 'declarer' ? '주공' : role === 'friend' ? '프렌드' : role === 'opposition' ? '야당' : '';
+  const avatar = Array.from(player.trim().replace(/^AI\s+/i,''))[0] || '♠';
+  const status = call ? (call.type === 'pass' ? '패스' : bidText(call)) : detail;
+  const panel = `<div class="g-seat-head"><span class="g-avatar g-avatar-${seat}" aria-label="${seat + 1}번 자리">${esc(avatar)}</span><span class="g-seat-tag">
+    <span class="g-seat-name" title="${esc(player)}">${esc(player)}${mine ? '<small>나</small>' : ''}</span>
+    <span class="g-seat-detail">${esc([status, step.counts[seat] + '장'].filter(Boolean).join(' · '))}</span></span></div>`;
+  // Private role knowledge and a publicly covered pile need not coincide.
+  const pile = seatPile(step,seat,{covered:step.captured[seat] === null});
+  return `<div class="g-seat g-seat-${offset}${won ? ' g-trick-winner' : active ? ' g-seat-active' : ''}" data-seat="${seat}" data-seat-role="${role}" role="group" aria-label="${esc(player)} 자리">${panel}${pile}</div>`;
+}
+
+function settingLine(line) {
+  return '<section class="g-setting-line" aria-label="선언자의 남은 카드 순서"><h2>세팅 선언</h2><ol style="--setting-columns:' + Math.min(5,line.length) + '">' +
+    line.map((m,i) => '<li><small>' + (11-line.length+i) + '트릭</small><span class="g-setting-card" role="img" aria-label="' + esc(playText(m)) + '">' + cardFace(m.card) + '</span>' +
+      (m.jokerCall || m.suit ? '<small class="g-setting-note">' + esc(m.jokerCall ? '조커콜' : suitInfo[m.suit][1] + ' 요구') + '</small>' : '') + '</li>').join('') +
+    '</ol></section>';
+}
+
+function reviewBoard(step,record,calls) {
+  const {event:e} = step, master = step.bid && mighty(step.bid.suit);
+  let center = '', trick = '';
+  if (e.type === 'play') {
+    const table = step.table;
+    trick = '<div class="g-trick" aria-label="낸 순서">' + table.map(m => playedCardMarkup(m,{
+      seat:step.seat,name:name(record,m.seat),master,
+      called:m.jokerCall && (!step.jokerPlayed || table.some(card => card.card === 'JK')),
+      freeJoker:m.card === 'JK' && !table[0].jokerCall
+    })).join('') + '</div>';
+  } else {
+    const line = e.type === 'claim' ? e.line : e.type === 'result' ? step.result?.setting?.line : null;
+    const call = e.type === 'friend' ? callText(step.call,step.bid.suit) : '';
+    const summary = e.type === 'deal' && Number.isInteger(e.firstSeat) ? name(record,e.firstSeat) + '부터 입찰' :
+      e.type === 'result' ? eventText(step,record) : call || (step.bid && ['bid','pass'].includes(e.type) ? bidText(step.bid) + ' · ' + name(record,step.bid.seat) : stage(step));
+    center = '<div class="g-table-center review-board-event">' + (line?.length ? settingLine(line) :
+      '<span class="g-table-symbol" aria-hidden="true">♠</span><strong>' + esc(summary) + '</strong>') + '</div>';
+  }
+  const seats = Array.from({length:5},(_,offset) => reviewSeat(step,record,calls,offset)).join('');
+  return `<section class="g-board review-board" aria-label="복기 게임 테이블"><div class="g-felt" data-phase="${esc(step.phase)}"><div class="g-felt-line"></div>${center}${trick}<div class="g-seats">${seats}</div></div></section>`;
+}
+
+function reviewHand(step) {
+  const trump = step.bid?.suit, master = trump && mighty(trump);
+  const call = trump && !step.jokerPlayed && (trump === 'C' ? 'S3' : 'C3');
+  const cards = step.hands[step.seat] ?? [], incoming = step.phase === 'discard' ? step.kitty ?? [] : [];
+  const ordered = tableHandOrder(cards, step.phase, trump);
+  return `<section class="g-hand review-hand" aria-label="내 손패"><div class="g-section-heading"><h3>내 손패 <span>${cards.length}장</span></h3></div><div class="g-cards">${ordered.map(c => {
+    const special = c === master ? 'g-hand-mighty' : c === call ? 'g-hand-joker-call' : '';
+    const badge = c === master ? mightyBadge(step.phase === 'bid') : c === call ? jokerCallBadge : '';
+    const fromKitty = incoming.includes(c);
+    return `<span class="g-hand-card ${special}${fromKitty ? ' g-hand-incoming' : ''}" role="img" aria-label="${esc(cardName(c) + (c === master ? ' · 마이티' : c === call ? ' · 조커콜 카드' : '') + (fromKitty ? ' · 바닥에서 받은 패' : ''))}">${cardFace(c)}${badge}${fromKitty ? '<b class="g-incoming-tag" aria-hidden="true">바닥</b>' : ''}</span>`;
+  }).join('')}</div></section>`;
+}
+
 export function practiceReviewMarkup(step,record,showAll,calls = []) {
-  const {event:e} = step;
-  const metric = (key,value) => `<span><small>${key}</small> ${esc(value)}</span>`;
-  const contract = step.bid && metric(step.declarer == null ? '최고 공약' : '공약', bidText(step.bid) + ' · ' + name(record,step.declarer ?? step.bid.seat));
+  const e = step.event, metric = (key,value) => `<span><small>${key}</small> ${esc(value)}</span>`;
+  const contract = step.bid && metric(step.declarer == null ? '최고 공약' : '공약',bidText(step.bid) + ' · ' + name(record,step.declarer ?? step.bid.seat));
   const friend = step.call && metric('프렌드',callText(step.call,step.bid.suit) +
     (step.call.kind !== 'none' && step.friendKnown ? ' · ' + (step.friend == null ? '노프렌드' : name(record,step.friend)) : ''));
-  let play = '';
-  if (e.type === 'play') {
-    play = '<ol class="review-trick" aria-label="낸 순서">' + step.table.map(move =>
-      `<li${step.winner === move.seat ? ' class="winner"' : ''}><small>${esc(name(record,move.seat))}</small>${cardChip(move.card)}${move.jokerCall || move.suit ? '<small>' + esc(move.jokerCall ? '조커콜' : suits[move.suit] + ' 요구') + '</small>' : ''}</li>`).join('') + '</ol>';
-  } else if (e.type === 'misdeal') play = cardList('공개한 손패',e.hand);
-  else if (e.type === 'claim' && e.line?.length) play = '<div class="review-claim"><small>선언자의 남은 카드 순서</small><ol>' + e.line.map(move => '<li>' + esc(playText(move)) + '</li>').join('') + '</ol></div>';
-  const trickResult = e.type === 'play' && Number.isInteger(step.winner) ? '<p class="review-winner">트릭 승자 · ' + esc(name(record,step.winner)) + ' · ' + esc(step.trickPoints) + '점 획득</p>' : '';
-  const notes = [contract,friend].filter(Boolean).join('');
-  const personal = step.seat;
-  const seats = Array.from({length:5},(_,offset) => {
-    const seat = (personal + offset) % 5, cards = step.hands[seat];
-    const badges = [seat === personal ? '나' : '',seat === step.declarer ? '주공' : step.friendKnown && seat === step.friend ? '프렌드' : ''].filter(Boolean);
-    const last = calls[seat];
-    const text = last && (last.type === 'pass' ? '패스' : bidText(last));
-    return `<li${seat === personal ? ' class="mine"' : ''}><div class="review-seat-heading"><b>${esc(name(record,seat))}</b>${badges.map(b => '<small>' + b + '</small>').join('')}${text ? '<span class="review-latest-call">' + esc(text) + '</span>' : ''}<span class="review-count">${esc(step.counts[seat])}장</span></div>
-      ${cards?.length ? '<div class="review-cards">' + cards.map(cardChip).join('') + '</div>' : ''}</li>`;
-  }).join('');
-  return `<div class="review-event">${notes ? '<div class="review-contract">' + notes + '</div>' : ''}
-    <h3>${esc(eventText(step,record))}</h3>${e.assisted ? '<small>시간 초과로 AI가 선택</small>' : ''}${play}${trickResult}</div>
-    <section class="review-hands"><h3>${showAll ? '모두의 손패' : '내가 보던 손패'}</h3>
-    <ul>${seats}</ul>${cardList('바닥패',step.kitty)}${cardList('묻은 패',step.discarded)}</section>`;
+  const tags = [contract,friend].filter(Boolean).join('');
+  const verdict = e.type === 'play' && Number.isInteger(step.winner)
+    ? `<span class="review-winner" aria-label="트릭 승자 · ${esc(name(record,step.winner))} · ${step.trickPoints}점 획득">${esc(name(record,step.winner))} · ${step.trickPoints}점 획득</span>` : '';
+  const status = `<header class="review-status review-event"><h3>${esc(eventText(step,record))}</h3>${e.assisted ? '<small>시간 초과로 AI가 선택</small>' : ''}${verdict}${tags ? '<div class="review-contract">' + tags + '</div>' : ''}</header>`;
+  const extra = showAll ? '<section class="review-other-hands review-hands"><h3>다른 자리의 손패</h3>' +
+    Array.from({length:4},(_,i) => (step.seat+i+1)%5).map(seat => `<div class="review-other-hand" data-review-hand-seat="${seat}"><b>${esc(name(record,seat))}</b><span>${step.counts[seat]}장</span><div class="review-cards">${(step.hands[seat] ?? []).map(cardChip).join('')}</div></div>`).join('') + '</section>' : '';
+  const details = (e.type === 'misdeal' ? cardList('공개한 손패',e.hand) : '') + cardList('바닥패',step.kitty) + cardList('묻은 패',step.discarded);
+  return status + reviewBoard(step,record,calls) + reviewHand(step) + (details ? '<section class="review-details">' + details + '</section>' : '') + extra;
 }
 
 // Create a fresh dialog on each visit so the all-hands toggle never carries over.
@@ -93,7 +136,7 @@ export function openPracticeReview(container,record,onOpen) {
   dialog.setAttribute('aria-labelledby','practice-review-title');
   dialog.innerHTML = `<header class="review-head"><div><small>연습 대국</small><h2 id="practice-review-title">이 판 복기</h2></div><button type="button" data-review-close>결과로</button></header>
     <div class="review-tools"><label>장면 이동 <select data-review-jump>${jumps.map(([i,s]) => '<option value="' + i + '">' + esc(s) + '</option>').join('')}</select></label>
-    <label class="review-vision"><input type="checkbox" data-review-all> 모두의 패 보기</label></div>
+    <label class="review-vision" title="다섯 자리의 손패와 덮인 점수 카드를 함께 봅니다."><input type="checkbox" data-review-all aria-description="선택하면 다섯 자리의 손패와 덮인 점수 카드까지 보입니다."> 모두의 패 보기</label></div>
     <div class="review-scroll"><div class="review-body"></div></div>
     <nav class="review-nav" aria-label="복기 순서"><div class="review-progress"><output aria-live="polite" aria-atomic="true"></output><input type="range" min="0" max="${last}" step="1" value="0" aria-label="복기 위치"></div>
     <div class="review-turns"><button type="button" data-review-dir="-1">← 이전 수</button><button type="button" data-review-dir="1">다음 수 →</button></div></nav>`;

@@ -1,6 +1,7 @@
 import {handOutcome, isCoveredSeat, scoreTable, seatPile, seatStanding, settingPenaltyPile, signedScore} from "./score-ui.js";
 import {DECK, DEFAULT_RULES, leadSuit, mighty, pointsIn} from "./engine.js";
 import {preferredFriendCard} from "./friend-default.js";
+import {cardFace, cardName, escapeHtml, jokerCallBadge, mightyBadge, playedCardMarkup, rankNames, suitInfo, suitMark, tableHandOrder} from "./table-card-face.js";
 import {openPracticeReview} from "./practice-review-ui.js";
 import {VERSION} from "./release.js";
 import {jokerWasPlayed, withJokerStatus} from "./table-joker.js";
@@ -11,11 +12,6 @@ import {settlementDetails, settlements, LEGACY_TABLE_SCORING_VERSION, TABLE_SCOR
 import {settlements as archivedSettlements} from "./lab/scoring.js";
 import {intermediatePlayView, nextTablePlay, rememberCompletedTricks, sweptTrickView} from "./table-playback.js";
 
-const suitInfo = {
-  S: ["♠", "스페이드"], H: ["♥", "하트"], D: ["♦", "다이아몬드"],
-  C: ["♣", "클로버"], N: ["NT", "노기루다"],
-};
-const rankNames = { A: "에이스", K: "킹", Q: "퀸", J: "잭" };
 const labels = { bid: "경매", discard: "카드 교환", friend: "프렌드 지정", play: "트릭 진행", result: "라운드 결과" };
 const roleLabels = { declarer: "주공", friend: "프렌드", opposition: "수비" };
 const chipNumber = new Intl.NumberFormat('ko-KR');
@@ -24,23 +20,11 @@ const TRICK_HOLD_MS = 810;
 const COLLECT_MS = 390;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const phoneLayout = window.matchMedia("(max-width: 729px), (pointer: coarse) and (orientation: landscape) and (max-height: 540px)");
-const mightyBadge = (preview = false) => '<b class="g-mighty-tag" aria-hidden="true">' + (preview ? "예상 마이티" : "마이티") + '</b>';
-const jokerCallBadge = '<b class="g-joker-call-tag" aria-hidden="true">조커콜</b>';
 
 function motionEnabled() {
   return !document.hidden && !reducedMotion.matches;
 }
 
-function escapeHtml(value) {
-  return String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-}
-function cardName(card) {
-  if (typeof card !== "string" || !/^(JK|[SHDC](10|[2-9JQKA]))$/.test(card)) throw new Error("카드 정보가 올바르지 않습니다.");
-  return card === "JK" ? "조커" : suitInfo[card[0]][1] + " " + (rankNames[card.slice(1)] || card.slice(1));
-}
-function suitMark(suit) {
-  return `<span class="g-suit g-suit-${suit}">${suitInfo[suit][0]}</span>`;
-}
 function longestSuit(hand, availableSuits) {
   const lengths = { S: 0, H: 0, D: 0, C: 0 };
   for (const card of hand) if (card !== "JK") lengths[card[0]]++;
@@ -83,13 +67,6 @@ function renderAuctionCalls(ui, felt, nameAt) {
     calls.innerHTML = markup;
     ui.auctionMarkup = markup;
   }
-}
-function cardFace(card) {
-  if (card === "JK") {
-    return '<span class="g-card-face g-card-joker" aria-hidden="true"><span class="g-corner"><b>J</b><i>★</i></span><span class="g-joker-medallion">★</span><small>JOKER</small></span>';
-  }
-  const suit = card[0], rank = card.slice(1), mark = suitInfo[suit][0];
-  return `<span class="g-card-face g-face-${suit}" aria-hidden="true"><span class="g-corner"><b>${rank}</b><i>${mark}</i></span><span class="g-pip">${mark}</span><i class="g-corner-bottom">${rank}</i></span>`;
 }
 function callName(call, trump) {
   if (!call) return "미지정";
@@ -367,24 +344,10 @@ function renderTrick(ui, nameAt) {
     const called = move.jokerCall && (!view.jokerPlayed || moves.some(play => play.card === "JK"));
     const freeJoker = move.card === "JK" && !moves[0].jokerCall;
     const ruff = move.card[0] === view.bid.suit && lead !== view.bid.suit;
-    const label = nameAt(move.seat) + " · " + cardName(move.card) + (called ? " · 조커콜" : isMighty ? " · 마이티" : "");
-    const caption = move.suit ? suitMark(move.suit) + " 요구" : escapeHtml(nameAt(move.seat));
-    let effect = "", badge = "", landingSound = ruff ? "ruff" : "";
-    if (called) {
-      effect = " g-joker-call-play";
-      badge = jokerCallBadge;
-      landingSound = "jokerCall";
-      felt.querySelector(".g-call-announcement").textContent = label;
-    } else if (isMighty) {
-      effect = " g-mighty-play";
-      badge = mightyBadge();
-      landingSound = "mighty";
-    } else if (freeJoker) {
-      effect = " g-joker-play";
-      badge = '<b class="g-joker-tag" aria-hidden="true">조커</b>';
-      landingSound = "joker";
-    }
-    trick.insertAdjacentHTML("beforeend", `<div class="g-played g-played-${offset}" data-play-seat="${move.seat}"><div class="g-on-table${effect}" role="img" aria-label="${escapeHtml(label)}">${cardFace(move.card)}${badge}</div><span class="g-play-label">${caption}</span></div>`);
+    const name = nameAt(move.seat);
+    const landingSound = called ? "jokerCall" : isMighty ? "mighty" : freeJoker ? "joker" : ruff ? "ruff" : "";
+    if (called) felt.querySelector(".g-call-announcement").textContent = name + " · " + cardName(move.card) + " · 조커콜";
+    trick.insertAdjacentHTML("beforeend", playedCardMarkup(move, {seat:view.seat, name, master:mighty(view.bid.suit), called, freeJoker}));
     trick.lastElementChild.dataset.move = moveKey(move);
     const face = trick.lastElementChild.firstElementChild;
     if (landingSound) face.dataset.landingSound = landingSound;
@@ -470,9 +433,7 @@ function renderHand(ui, newDeal) {
   if (view.phase === "discard") trump = view.choices.contracts?.[ui.contractIndex]?.suit ?? trump;
   const mightyCard = trump && mighty(trump);
   const jokerCallCard = trump && (trump === "C" ? "S3" : "C3");
-  const orderedHand = view.phase !== "bid" && trump && trump !== "N"
-    ? [...cards.filter(card => card[0] === trump), ...cards.filter(card => card[0] !== trump)]
-    : cards;
+  const orderedHand = tableHandOrder(cards, view.phase, trump);
   const incoming = new Set(view.incomingCards);
   const arrivals = [];
   for (const [i, card] of orderedHand.entries()) {

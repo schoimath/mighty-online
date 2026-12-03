@@ -1,3 +1,5 @@
+import {jokerWasPlayed} from './table-joker.js';
+
 // A practice hand lives on one device. Keep small, read-only positions for
 // review, separate from live state, legal actions, clocks and room messages.
 const clone = value => structuredClone(value);
@@ -7,6 +9,7 @@ function position(round) {
   return {
     phase:round.phase, dealNo:round.dealNo, trickNo:round.trickNo, turn:round.turn,
     hands:round.hands.map(hand => [...hand]), kitty:[...(round.knownKitty ?? round.kitty)],
+    captured:round.captured.map(pile => [...pile]), jokerPlayed:jokerWasPlayed(round),
     discarded:[...round.discarded], bid:round.bid && {...round.bid}, declarer:round.declarer,
     call:round.call && {...round.call}, friend:round.friend, publicFriendKnown:round.friendKnown,
     table:copyMoves(round.trick), winner:null, trickPoints:null, result:null
@@ -90,12 +93,16 @@ export function practiceReplayStep(record, index, {showAll = false} = {}) {
   const holderKnown = state.call?.kind === 'card' &&
     (all || state.friend === seat || (state.declarer === seat && state.friend === null));
   const friendKnown = Boolean(state.publicFriendKnown || holderKnown);
+  // A card friend may know their own role before the table does. Their pile
+  // stays face up until the public reveal, just like it did on the live felt.
+  const captured = state.captured.map((pile, i) => !all &&
+    (i === state.declarer || (state.publicFriendKnown && i === state.friend)) ? null : pile);
   return clone({
     event, phase:state.phase, dealNo:state.dealNo, trickNo:state.trickNo, turn:state.turn,
     seat, hands:state.hands.map((hand, i) => all || i === seat ? hand : null), counts:state.hands.map(h => h.length),
     kitty:dealKnown ? state.kitty : null, discarded:dealKnown ? state.discarded : null,
     declarer:state.declarer, bid:state.bid, call:state.call, friend:friendKnown ? state.friend : null,
     friendKnown, publicFriendKnown:state.publicFriendKnown,
-    table:state.table, winner:state.winner, trickPoints:state.trickPoints, result:state.result
+    table:state.table, winner:state.winner, trickPoints:state.trickPoints, captured, jokerPlayed:state.jokerPlayed, result:state.result
   });
 }

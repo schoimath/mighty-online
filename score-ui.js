@@ -16,10 +16,10 @@ function pointCard(card, master) {
   return `<span class="g-score-card${red ? ' g-score-red' : ''}${isMighty ? ' g-score-mighty' : ''}" data-score-card="${card}" title="${label}" aria-label="${label}">${suitMarks[suit]}${rank}${isMighty ? '<sup aria-hidden="true">★</sup>' : ''}</span>`;
 }
 
-export function seatPile(view, seat) {
+export function seatPile(view, seat, {covered = isCoveredSeat(view, seat)} = {}) {
   if (view.phase !== 'play' && view.phase !== 'result') return '';
   const anchor = `<div class="g-score-anchor" data-score-seat="${seat}">`;
-  if (isCoveredSeat(view, seat)) {
+  if (covered) {
     return anchor + '<span class="g-score-covered" aria-label="덮은 점수 카드"><i aria-hidden="true"></i>덮음</span></div>';
   }
 

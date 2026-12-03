@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DECK, legalPlays} from '../engine.js';
+import {DECK, cardPoints, legalPlays, pointsIn} from '../engine.js';
 import {applyAction, createGame, resolveSetting} from '../table-deal.js';
 import {analyzeSetting} from '../table-claim.js';
 import {startPracticeReplay, recordPracticeTurn, practiceReplayStep} from '../practice-replay.js';
@@ -25,6 +25,40 @@ function recorder(round, seat = 0) {
   return {record, apply, complete};
 }
 const steps = (record, showAll=false) => record.steps.map((_, i) => practiceReplayStep(record,i,{showAll}));
+
+test('rewinding restores the exact won honors and the public pile visibility at that turn', () => {
+  const g=createGame({random:rngFor(3)}), {record,apply}=recorder(g,2);
+  apply({type:'bid',suit:'N',points:20});
+  const buried=g.hands[0].slice(0,3), called=g.hands[2].at(-1);
+  apply({type:'discard',cards:buried});
+  apply({type:'friend',kind:'card',card:called});
+  while(g.phase==='play') apply({type:'play',...legalPlays(g,g.hands[g.turn])[0]});
+
+  const all=steps(record,true), mine=steps(record), piles=Array.from({length:5},()=>[]);
+  let joker=false;
+  for(let i=0;i<all.length;i++) {
+    const s=all[i];
+    if(s.event.type==='play') {
+      joker ||= s.event.card==='JK';
+      if(s.winner!==null) piles[s.winner].push(...s.table.map(m=>m.card).filter(cardPoints));
+    }
+    assert.equal(s.jokerPlayed,joker);
+    assert.deepEqual(s.captured,piles);
+    assert.deepEqual(mine[i].captured,piles.map((p,seat) =>
+      seat===s.declarer || (mine[i].publicFriendKnown && seat===s.friend) ? null : p));
+  }
+  const reveal=all.findIndex(s=>s.event.type==='play' && s.event.card===called);
+  const before=practiceReplayStep(record,reveal-1);
+  assert.equal(before.friend,2); assert.equal(before.publicFriendKnown,false);
+  assert.ok(before.captured[2].length>0);
+  assert.equal(mine[reveal].captured[2],null);
+  assert.deepEqual(practiceReplayStep(record,reveal,{showAll:true}).captured[2],before.captured[2]);
+  before.captured[2].pop();
+  assert.deepEqual(practiceReplayStep(record,reveal-1).captured[2],all[reveal-1].captured[2]);
+  assert.ok(pointsIn(buried)>0);
+  assert.equal(piles.flat().length+pointsIn(buried),20);
+  assert.ok(buried.every(c=>!piles.flat().includes(c)));
+});
 
 test('practice review projects only the knowledge available at each turn, through all fifty plays', () => {
   const g = createGame({random:rngFor(24), rules:{allowLastJoker:true,allowFirstJokerCall:true}});
@@ -87,6 +121,10 @@ test('a misdeal and a fifth pass each finish the old auction before revealing th
   assert.deepEqual(replay[1].event.hand,shown);
   assert.notDeepEqual(replay[1].hands[3],replay[2].hands[3]);
   assert.equal(replay[2].event.reason,'misdeal'); assert.equal(replay[8].event.reason,'allPass');
+  for (const dealt of replay.filter(s=>s.event.type==='deal')) {
+    assert.deepEqual(dealt.captured,[[],[],[],[],[]]);
+    assert.equal(dealt.jokerPlayed,false);
+  }
   const declared=replay.findIndex(s=>s.event.type==='friend');
   const all = steps(record,true);
   assert.equal(all[declared].friendKnown,false); assert.equal(all[declared+5].friendKnown,true);
@@ -112,6 +150,12 @@ test('a proven claim keeps the real unplayed hands and never adds fictional play
     assert.deepEqual(claim.hands,unplayed); assert.deepEqual(all.at(-1).hands,unplayed);
     assert.equal(claim.event.type,'claim'); assert.equal(claim.event.seat,g.result.setting.claimant);
     assert.deepEqual(claim.event.line,g.result.setting.line);
+    const prior=all.at(-3), captured=structuredClone(prior.captured);
+    captured[claim.event.seat].push(...unplayed.flat().filter(cardPoints));
+    assert.deepEqual(claim.captured,captured);
+    assert.deepEqual(all.at(-1).captured,captured);
+    assert.equal(captured.flat().length+pointsIn(g.discarded),20);
+    assert.deepEqual(steps(record).at(-1).captured[claim.event.seat],captured[claim.event.seat]);
     assert.equal(all.filter(s=>s.event.type==='play').length,40);
     assert.deepEqual(claim.table,[]); assert.deepEqual(all.at(-1).result,g.result);
     return;

@@ -1,4 +1,4 @@
-import {analyzeSetting} from './table-claim.js?v=1.2.20261203171238';
+import {analyzeSetting} from './table-claim.js?v=1.2.20261203173504';
 
 self.onmessage = ({data}) => {
   // Open tabs from the previous release submit the position directly.

@@ -3,6 +3,32 @@ import assert from 'node:assert/strict';
 import {DECK, mighty} from '../engine.js';
 import {preferredFriendCard} from '../friend-default.js';
 import {fanfareSeconds, fillMightyFanfare} from '../mighty-fanfare.js';
+import {cardFace, playedCardMarkup} from '../table-card-face.js';
+import {seatPile} from '../score-ui.js';
+
+test('table and review use seat-relative card faces for Mighty, a called suit and a Joker call', () => {
+  const player = {seat:3, name:'<손님>', master:'DA'};
+  const master = playedCardMarkup({seat:1, card:'DA'}, player);
+  assert.ok(master.includes(cardFace('DA')));
+  assert.match(master, /g-played-3" data-play-seat="1"/);
+  assert.match(master, /&lt;손님&gt; · 다이아몬드 에이스 · 마이티/);
+  assert.doesNotMatch(master, /<손님>/);
+  const joker = playedCardMarkup({seat:3,card:'JK',suit:'H'},{...player,freeJoker:true});
+  assert.match(joker, /g-played-0/);
+  assert.match(joker, /g-joker-play/);
+  assert.match(joker, /♥<\/span> 요구/);
+  const call = playedCardMarkup({seat:4,card:'C3',jokerCall:true},{...player,called:true});
+  assert.match(call, /g-joker-call-play/);
+});
+
+test('live piles stay covered by default and review exposes only the projected cards', () => {
+  const view = {phase:'play',declarer:1,friend:4,bid:{suit:'H'},captured:[[],['SA'],[],['DQ'],['HK']]};
+  assert.doesNotMatch(seatPile(view,1), /data-score-card|획득 점수/);
+  assert.doesNotMatch(seatPile(view,4), /data-score-card|획득 점수/);
+  assert.match(seatPile(view,3), /data-score-card="DQ"/);
+  assert.match(seatPile(view,1,{covered:false}), /data-score-card="SA"/);
+  assert.match(seatPile(view,4,{covered:true}), /덮은 점수 카드/);
+});
 
 test('both preparation screens can use the highest trump outside the thirteen known cards', () => {
   for (const trump of ['S','H','D','C']) {
