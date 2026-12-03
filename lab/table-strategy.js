@@ -1,10 +1,10 @@
 import {withJokerStatus} from '../table-joker.js';
-import {cardPoints} from '../engine.js?v=1.2.20261202025125';
-import {getOwnRole, getPublicFriendSeat, hasJokerBeenPlayed} from '../agent-kit/play-history.js?v=1.2.20261202025125';
-import {conserveMightyOnTrumpAce, conserveOpeningJoker, protectCalledJoker} from '../table-tactics.js?v=1.2.20261202025125';
+import {cardPoints} from '../engine.js?v=1.2.20261203171238';
+import {getOwnRole, getPublicFriendSeat, hasJokerBeenPlayed} from '../agent-kit/play-history.js?v=1.2.20261203171238';
+import {conserveMightyOnTrumpAce, conserveOpeningJoker, protectCalledJoker} from '../table-tactics.js?v=1.2.20261203171238';
 import {preferTrumpLead} from '../table-trump-lead.js';
-import {preferSideAcePlan} from '../table-side-ace.js?v=1.2.20261202025125';
-import {coordinateFriendPlay} from '../table-friend-play.js?v=1.2.20261202025125';
+import {preferSideAcePlan} from '../table-side-ace.js?v=1.2.20261203171238';
+import {coordinateFriendPlay} from '../table-friend-play.js?v=1.2.20261203171238';
 
 // The existing table policies also evaluate play turns. Populate the pre-play
 // constants their feature encoders expect from the public preparation inputs.

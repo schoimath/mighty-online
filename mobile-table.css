@@ -3,6 +3,106 @@
 .g-decision:has(.g-bid-wait:not([hidden])), .g-bid-actions [data-do="bid"]:disabled { display: none; }
 .g-bid-wait, .g-seat-call { display: none; }
 
+/* On a desktop the auction fits between the actual navigation bar and the
+   bottom of the window. Chat and audience controls remain reachable below it. */
+@media (min-width: 730px) and ((min-height: 541px) or (orientation: portrait) or (not (pointer: coarse))) {
+  .g-screen[data-phase="bid"][data-seated] {
+    display: flex; flex-direction: column; height: 100dvh; min-height: 0;
+  }
+  .g-screen[data-phase="bid"][data-seated] .g-main {
+    flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto;
+    padding-block: clamp(4px, 1dvh, 12px) 8px;
+  }
+  .g-screen[data-phase="bid"][data-seated] .g-heading { flex: none; margin-bottom: clamp(4px, 1dvh, 12px); }
+  .g-screen[data-phase="bid"][data-seated] .g-layout {
+    flex: 1; min-height: 0; container-type: size; grid-auto-rows: max-content; align-content: start;
+  }
+  /* Start a new floating chat next to the table. Once moved, the saved
+     position takes precedence, as it does elsewhere in the game. */
+  .g-screen[data-phase="bid"][data-seated] .g-main:has(.chat-panel[data-chat-layout="floating"][data-auto-position]) {
+    width: 100%; max-width: 1340px; padding-inline: clamp(8px,2vw,32px);
+  }
+  .g-screen[data-phase="bid"][data-seated] .g-layout:has(.chat-panel[data-chat-layout="floating"][data-auto-position]) {
+    grid-template-columns: minmax(0,1fr) clamp(214px,25vw,330px);
+  }
+  .g-screen[data-phase="bid"][data-seated] .chat-dock[data-chat-layout="floating"]:has([data-auto-position]) {
+    display: block; position: relative; grid-area: 1 / 2; align-self: stretch;
+  }
+  .g-screen[data-phase="bid"][data-seated] .chat-panel[data-chat-layout="floating"][data-auto-position] {
+    position: absolute; inset: 0 0 auto; width: 100%; height: min(var(--chat-height,318px),100%); min-height: 0;
+  }
+  .g-screen[data-phase="bid"][data-seated] .g-decision-surface {
+    grid-column: 1; display: flex; flex-direction: column; gap: clamp(4px, 1dvh, 12px);
+    height: min(100cqh, 47rem);
+  }
+  .g-screen[data-phase="bid"][data-seated] .g-board {
+    flex: 1; min-height: 0; display: flex; flex-direction: column; padding-block: clamp(3px, 1dvh, 14px);
+  }
+  .g-screen[data-phase="bid"][data-seated] .g-felt {
+    flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) minmax(0, 3fr) minmax(0, 1fr);
+    padding-block: clamp(2px, 1dvh, 9px);
+  }
+  .g-screen[data-phase="bid"][data-seated] .g-auction-calls { height: max(0px, calc(100% - 38px)); }
+  .g-screen[data-phase="bid"][data-seated] .g-hand { flex: none; padding: clamp(6px, 1.2dvh, 14px); }
+  .g-screen[data-phase="bid"][data-seated] .g-section-heading { margin-bottom: 4px; }
+  .g-screen[data-phase="bid"][data-seated] .g-hand-card {
+    flex-basis: min(calc((100% - 36px) / 10), 7.6dvh, 70px);
+  }
+  .g-screen[data-phase="bid"][data-seated] .g-decision {
+    display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: end;
+    gap: 4px 12px; margin-top: 6px; padding-top: 6px;
+  }
+  .g-screen[data-phase="bid"][data-seated] .g-bid-options {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(72px, .42fr); align-items: end; gap: 1px 8px;
+  }
+  .g-screen[data-phase="bid"][data-seated] .g-bid-options > :is(h2,p) { grid-column: 1 / -1; margin: 0; }
+  .g-screen[data-phase="bid"][data-seated] .g-decision .g-field { min-width: 0; }
+  .g-screen[data-phase="bid"][data-seated] .g-bid-actions { width: 100%; }
+  .g-screen[data-phase="bid"][data-seated] .g-bid-actions .g-btn { display: block; }
+  .g-screen[data-phase="bid"][data-seated] .g-bid-wait { display: block; margin: 0; align-self: center; }
+  @media (max-height: 690px) {
+    .g-screen[data-phase="bid"][data-seated] .g-nav-inner { min-height: 44px; }
+    .g-screen[data-phase="bid"][data-seated] .g-heading {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
+    }
+    .g-screen[data-phase="bid"][data-seated] .g-eyebrow { order: 1; }
+    .g-screen[data-phase="bid"][data-seated] .g-title-row { flex: 1; margin: 0; }
+    .g-screen[data-phase="bid"][data-seated] .g-heading h1 { font-size: 1.3rem; }
+    .g-screen[data-phase="bid"][data-seated] :is(.g-table-kicker,.g-release-note) { display: none; }
+  }
+  @media (max-height: 540px) {
+    /* Put each bid on its seat when there isn't space for separate call cards. */
+    .g-screen[data-phase="bid"][data-seated] .g-nav-inner {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding-block: 2px;
+    }
+    .g-screen[data-phase="bid"][data-seated] .g-nav-inner :is(.g-brand,.g-nav-divider,.g-nav-phase) { display: none; }
+    .g-screen[data-phase="bid"][data-seated] .g-nav-actions { margin-inline-start: auto; }
+    .g-screen[data-phase="bid"][data-seated] .g-seat { align-items: center; padding: 2px 5px; }
+    .g-screen[data-phase="bid"][data-seated] .g-seat-call { display: block; font-size: .8rem; line-height: 1.2; }
+    .g-screen[data-phase="bid"][data-seated] :is(.g-auction-calls,.g-seat-detail,.g-avatar,.g-table-symbol,.g-leading-bid > small) { display: none; }
+    .g-screen[data-phase="bid"][data-seated] .g-felt { grid-template-rows: repeat(3,minmax(0,1fr)); gap: 0; }
+    .g-screen[data-phase="bid"][data-seated] .g-leading-bid { padding: 0; border: 0; }
+    .g-screen[data-phase="bid"][data-seated] .g-leading-bid > strong { font-size: 1.35rem; }
+  }
+  @media (max-height: 465px) {
+    .g-screen[data-phase="bid"][data-seated] .g-decision-surface {
+      display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); grid-template-rows: minmax(0,1fr) auto;
+    }
+    .g-screen[data-phase="bid"][data-seated] .g-board { grid-area: 1 / 1; padding-inline: 4px; }
+    .g-screen[data-phase="bid"][data-seated] .g-table-notice { grid-area: 2 / 1 / 3 / -1; }
+    .g-screen[data-phase="bid"][data-seated] .g-hand { grid-area: 1 / 2; align-self: center; }
+    .g-screen[data-phase="bid"][data-seated] .g-cards { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); }
+    .g-screen[data-phase="bid"][data-seated] .g-hand-card { width: min(100%, 9dvh); justify-self: center; }
+    .g-screen[data-phase="bid"][data-seated] .g-decision { grid-template-columns: minmax(0,1fr); }
+    .g-screen[data-phase="bid"][data-seated] .g-bid-options:has(.g-suit-picker) h2 {
+      position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
+    }
+    .g-screen[data-phase="bid"][data-seated] .g-suit-options { gap: 2px; }
+    .g-screen[data-phase="bid"][data-seated] .g-suit-option .g-suit { min-width: 0; }
+    .g-screen[data-phase="bid"][data-seated] .g-seat-meta { display: none; }
+  }
+}
+
 @media (max-width: 729px), (pointer: coarse) and (orientation: landscape) and (max-height: 540px) {
   html:has(#game:not([hidden]) .g-screen:not([data-phase="result"])) { overflow: hidden; scrollbar-gutter: auto; }
   .g-screen:not([data-phase="result"]) {

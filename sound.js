@@ -1,3 +1,5 @@
+import {fanfareSeconds, fillMightyFanfare} from "./mighty-fanfare.js";
+
 const AudioEngine = window.AudioContext || window.webkitAudioContext;
 const storageKey = "mighty-sound";
 let enabled = true;
@@ -50,6 +52,12 @@ function paperSound(cue) {
 }
 
 function makeSound(kind) {
+  if (kind === "mighty") {
+    const rate = context.sampleRate;
+    const buffer = context.createBuffer(1, Math.ceil(fanfareSeconds * rate), rate);
+    fillMightyFanfare(buffer.getChannelData(0), rate);
+    return buffer;
+  }
   const notes = chimes[kind];
   if (notes) {
     const rate = context.sampleRate;

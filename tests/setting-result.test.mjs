@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {DECK, pointsIn} from '../engine.js';
-import {applyAction, canDeclareSetting, createGame, getView, resolveSetting} from '../table-deal.js';
+import {DECK, legalPlays, pointsIn} from '../engine.js';
+import {applyAction, canDeclareSetting, createGame, getView, getSpectatorView, resolveSetting} from '../table-deal.js';
 import {settlements} from '../table-scoring.js';
 import {analyzeSetting} from '../table-claim.js';
 import {rngFor} from '../lab/game.js';
@@ -27,7 +27,7 @@ function firstFriendGame(opening) {
     bid:{seat:0, points:14, suit:'N'}, call:{kind:'first'}, friend:null, friendKnown:false});
 }
 
-test('only the declarer on an empty lead may claim; player messages cannot supply the verdict', () => {
+test('only the leader on an empty trick may claim; player messages cannot supply the verdict', () => {
   const g = lateGame();
   for (let seat = 0; seat < 5; seat++) {
     assert.equal(getView(g,seat).choices.canDeclareSetting, false);
@@ -54,7 +54,7 @@ test('settle a proven claim with past wins, covered friend and buried points', (
   assert.equal(getView(g,1).friend,null);
   const verdict = analyzeSetting(g);
   resolveSetting(g,0,verdict);
-  assert.deepEqual(g.result.setting,{...verdict,remainingTricks:2,remainingPoints:3});
+  assert.deepEqual(g.result.setting,{...verdict,claimant:0,remainingTricks:2,remainingPoints:3});
   assert.equal(g.result.friend,2);
   assert.equal(g.result.won,true);  // The buried ace already makes the 14-point contract.
   assert.equal(g.result.points, 17);
@@ -82,6 +82,63 @@ test('settle a proven claim with past wins, covered friend and buried points', (
   assert.deepEqual(g,terminal);
 });
 
+for (const [name, call, friend, known] of [
+  ['unrevealed friend claims', {kind:'card',card:'H9'}, 0, false],
+  ['opposition claims before another seat reveals the friend', {kind:'card',card:'D10'}, 1, false],
+  ['called card is buried', {kind:'card',card:'HA'}, null, false],
+  ['called card belongs to declarer', {kind:'card',card:'CA'}, null, false],
+  ['no friend', {kind:'none'}, null, true],
+  ['already-revealed first-trick friend claims', {kind:'first'}, 0, true],
+  ['opposition claims after first-trick friend was revealed', {kind:'first'}, 1, true],
+]) {
+  test('a non-declarer sweep settles exactly like playing every remaining trick: ' + name, () => {
+    const game = lateGame(), claimant = game.turn;
+    Object.assign(game,{declarer:2,bid:{...game.bid,seat:2},call,friend,friendKnown:known});
+    const originalHand = [...game.hands[claimant]], originalPile = [...game.captured[claimant]];
+    const verdict = analyzeSetting(game), played = structuredClone(game);
+    assert.equal(verdict.success,true);
+    for (const seat of [0,1,2,3,4]) {
+      assert.equal(getView(game,seat,true).choices.canDeclareSetting,seat === claimant);
+    }
+    assert.equal(getSpectatorView(game).choices.canDeclareSetting,false);
+    const unchanged = structuredClone(game);
+    assert.throws(() => resolveSetting(game,game.declarer,verdict));
+    assert.deepEqual(game,unchanged);
+    for (const move of verdict.line) {
+      assert.equal(played.turn,claimant);
+      applyAction(played,claimant,{type:'play',...move});
+      for (let i=0;i<4;i++) {
+        const reply = legalPlays(played,played.hands[played.turn])[0];
+        applyAction(played,played.turn,{type:'play',...reply});
+      }
+      assert.equal(played.lastTrick.winner,claimant);
+    }
+    resolveSetting(game,claimant,verdict);
+    const {setting,...result} = game.result;
+    assert.deepEqual(result,played.result);
+    assert.deepEqual(game.scores,played.scores);
+    assert.equal(game.scores.reduce((sum,n)=>sum+n,0),20);
+    assert.deepEqual(game.captured.map(p=>[...p].sort()),played.captured.map(p=>[...p].sort()));
+    assert.deepEqual(game.captured[claimant].slice(0,originalPile.length),originalPile);
+    assert.deepEqual(settlements(result,game.bid.suit),settlements(played.result,game.bid.suit));
+    assert.equal(setting.claimant,claimant);
+    assert.deepEqual(setting.line.map(m=>m.card).sort(),originalHand.sort());
+    assert.deepEqual(getSpectatorView(game).result.setting,setting);
+    for (const seat of [0,1,2,3,4]) {
+      assert.deepEqual(getView(game,seat).result.setting,setting);
+    }
+  });
+}
+
+test('nobody can declare on the last trick, even with the Mighty on lead', () => {
+  const g = lateGame();
+  Object.assign(g,{trickNo:10,declarer:2,hands:g.hands.map(hand=>hand.slice(0,1))});
+  const proof = analyzeSetting(g);
+  assert.equal(proof.success,true);
+  assert.equal(getView(g,g.turn,true).choices.canDeclareSetting,false);
+  assert.throws(()=>resolveSetting(g,g.turn,proof));
+});
+
 test('a certified opening sweep makes a first-trick declarer play alone', () => {
   const g = firstFriendGame(['CA','C2','CK','CJ','C10']);
   const own = ['SA','SK','SQ','SJ','S10','S9','S8','S7','S6','S5'];
@@ -93,7 +150,7 @@ test('a certified opening sweep makes a first-trick declarer play alone', () => 
   assert.equal(g.phase,'result');
   assert.equal(g.result.points,20);
   assert.equal(g.result.friend,null);
-  assert.deepEqual(g.result.setting,{...verdict,remainingTricks:10,remainingPoints:19});
+  assert.deepEqual(g.result.setting,{...verdict,claimant:0,remainingTricks:10,remainingPoints:19});
   assert.deepEqual(g.playedTricks,[]);
   assert.deepEqual(settlements(g.result,'N'),[128,-32,-32,-32,-32]);
 });

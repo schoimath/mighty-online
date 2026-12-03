@@ -3,7 +3,7 @@ import {DECK, jokerActive, leadSuit, legalPlays, mighty, strength} from './engin
 // The bot considers a claim using its own cards and the tricks everyone saw.
 // The game verifies the strategy against the actual deal before accepting it.
 export function shouldDeclareSetting(view) {
-  if (view.phase !== 'play' || view.turn !== view.seat || view.declarer !== view.seat ||
+  if (view.phase !== 'play' || view.turn !== view.seat ||
       view.trick.length || view.trickNo >= 10 || view.hand.length < 2 || view.settingAwaitingFriend) return false;
   const trump = view.bid.suit;
   const seen = new Set([...view.hand, ...view.discarded]);

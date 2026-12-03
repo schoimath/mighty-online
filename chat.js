@@ -119,6 +119,7 @@ function positionFloatingChat(panel, title, grip) {
   const savedSize = readChatSetting('mighty-chat-size');
   const fraction = value => Number.isFinite(value) && value >= 0 && value <= 1 ? value : 1;
   let x = fraction(saved?.x), y = fraction(saved?.y);
+  panel.toggleAttribute('data-auto-position', !Number.isFinite(saved?.x) || !Number.isFinite(saved?.y));
   let width = Number.isFinite(savedSize?.width) && savedSize.width >= 220 ? savedSize.width : 368;
   let height = Number.isFinite(savedSize?.height) && savedSize.height >= 160 ? savedSize.height : 318;
   let gesture = null, moved = false;
@@ -142,7 +143,13 @@ function positionFloatingChat(panel, title, grip) {
       panel.toggleAttribute('data-grip-bottom',y < .5);
     }
   }
-  function moveTo(left, top, area) {
+  function moveTo(left, top, area, resizing = false) {
+    if (panel.hasAttribute('data-auto-position')) {
+      const box = panel.getBoundingClientRect();
+      // Keep the current size when lifting the chat out of its auction slot.
+      if (!resizing && getComputedStyle(panel).position === 'absolute') { width = box.width; height = box.height; }
+      panel.removeAttribute('data-auto-position');
+    }
     const dx = area.width - Math.min(width,area.width), dy = area.height - Math.min(height,area.height);
     if (dx > 0) x = bound((left - area.left) / dx,0,1);
     if (dy > 0) y = bound((top - area.top) / dy,0,1);
@@ -153,7 +160,7 @@ function positionFloatingChat(panel, title, grip) {
     const maxHeight = down ? area.top + area.height - box.top : box.bottom - area.top;
     width = bound(box.width + dw,Math.min(220,maxWidth),maxWidth);
     height = bound(box.height + dh,Math.min(160,maxHeight),maxHeight);
-    moveTo(right ? box.left : box.right - width,down ? box.top : box.bottom - height,area);
+    moveTo(right ? box.left : box.right - width,down ? box.top : box.bottom - height,area,true);
   }
   function persist(resized) {
     saveChatSetting('mighty-chat-position',{x,y});
@@ -186,7 +193,7 @@ function positionFloatingChat(panel, title, grip) {
       if (panel.dataset.chatLayout !== 'floating') return;
       if (event.key === 'Home') {
         if (handle === grip) { width = 368; height = 318; }
-        else { x = 1; y = 1; }
+        else { x = 1; y = 1; panel.removeAttribute('data-auto-position'); }
         place();
       } else if (Object.hasOwn(arrowSteps,event.key)) {
         const [dx,dy] = arrowSteps[event.key], step = event.shiftKey ? 64 : 16;

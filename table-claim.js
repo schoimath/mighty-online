@@ -1,14 +1,15 @@
 import {DECK, jokerActive, legalPlays, mighty, strength} from './engine.js';
 
-// The declarer must keep the lead throughout, so every follower responds to the
+// The claimant must keep the lead throughout, so every follower responds to the
 // same lead, independently of earlier followers. An inactive Joker lead already
 // loses to the first ordinary card and never needs to be expanded.
 export function analyzeSetting(round, {maxWork = 160_000} = {}) {
-  if (round.phase !== 'play' || round.turn !== round.declarer || round.trick.length) {
-    throw new Error('주공이 선을 잡은 트릭에서만 세팅을 판정할 수 있습니다.');
+  const claimant = round.turn;
+  if (round.phase !== 'play' || !Number.isInteger(claimant) || !round.hands[claimant]?.length || round.trick.length) {
+    throw new Error('선을 잡고 첫 카드를 내기 전인 플레이어만 세팅을 판정할 수 있습니다.');
   }
-  const own = round.hands[round.declarer];
-  const others = round.hands.filter((_, seat) => seat !== round.declarer);
+  const own = round.hands[claimant];
+  const others = round.hands.filter((_, seat) => seat !== claimant);
   const master = mighty(round.bid.suit);
   if (others.some(hand => hand.includes(master))) return {success:false};
 
@@ -90,7 +91,7 @@ export function analyzeSetting(round, {maxWork = 160_000} = {}) {
     const known = memo[ownMask].get(key);
     if (known !== undefined) return known;
     // One lead must withstand every reply. Recurse after the cards are shown
-    // so the declarer's next lead can depend on what all four players played.
+    // so the claimant's next lead can depend on what all four players played.
     for (const lead of leads(ownMask)) {
       spend();
       const options = [];
@@ -125,7 +126,7 @@ export function analyzeSetting(round, {maxWork = 160_000} = {}) {
     let hands = others.map(() => full);
     let lead = solve(full, hands);
     if (!lead) return {success:false};
-    // Replay one branch of the proven strategy. Only the declarer's leads are public.
+    // Replay one branch of the proven strategy. Only the claimant's leads are public.
     const line = [];
     while (lead) {
       line.push(lead.move);

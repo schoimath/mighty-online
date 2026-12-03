@@ -95,6 +95,62 @@ html:has(.g-screen) { scrollbar-gutter: stable; }
 .g-records-dialog { background: #183528; color: #edf2e7; border-color: #607965; }
 .g-records-dialog h2, .g-records-dialog .close-icon { color: #f1ebd5; }
 .g-records-dialog h3 { margin: 0; font-size: .95rem; }
+.modal.g-practice-review {
+  width: min(620px, calc(100vw - 20px)); max-width: none; height: min(700px, 90dvh);
+  max-height: calc(100dvh - 16px); overflow: hidden; border-color: #587569; background: #f5f4eb;
+  color: #20372f; padding: 0;
+}
+.g-practice-review[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.g-practice-review .review-head, .g-practice-review .review-tools, .g-practice-review .review-progress,
+.g-practice-review .review-turns, .g-practice-review .review-seat-heading { display: flex; align-items: center; gap: 10px; }
+.g-practice-review .review-head { justify-content: space-between; padding: 12px 18px; background: #183d30; color: #fff9e4; }
+.g-practice-review .review-head small { font-size: .73rem; color: #cfdbc5; }
+.g-practice-review .review-head h2 { margin: 0; color: inherit; font-size: 1.45rem; }
+.g-practice-review button, .g-practice-review select { min-height: 36px; padding: 4px 10px; border: 1px solid #aebdb2; border-radius: 6px; background: #fffef9; color: #233e34; font: inherit; }
+.g-practice-review .review-head button { background: transparent; color: #fff9e4; border-color: #7f9a89; }
+.g-practice-review .review-tools { flex-wrap: wrap; justify-content: space-between; gap: 3px 12px; padding: 6px 16px; border-bottom: 1px solid #d1d9ce; }
+.g-practice-review .review-tools label { display: inline-flex; gap: 5px; align-items: center; min-height: 38px; font-size: .85rem; color: #314f43; }
+.g-practice-review .review-tools input, .g-practice-review input[type=range] { accent-color: #2e614d; }
+.g-practice-review .review-scroll { overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.g-practice-review .review-body { padding: 12px 16px; }
+.g-practice-review .review-event { background: #204b39; color: #faf6e4; border-radius: 10px; padding: 10px 14px; }
+.g-practice-review .review-event h3 { margin: 0; color: inherit; font-size: 1.15rem; overflow-wrap: anywhere; }
+.g-practice-review .review-contract { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 4px; color: #dfebd9; font-size: .85rem; }
+.g-practice-review .review-contract small { color: #bbd1c3; }
+.g-practice-review .review-trick { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 4px; padding: 0; margin: 8px 0 0; list-style: none; }
+.g-practice-review .review-trick li { display: grid; justify-items: center; align-content: start; gap: 3px; padding: 4px 1px; border: 1px solid transparent; border-radius: 5px; }
+.g-practice-review .review-trick li.winner { border-color: #edcf75; background: #325b44; }
+.g-practice-review .review-trick small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .72rem; }
+.g-practice-review .review-winner { margin: 5px 0 0; color: #f1d690; font-size: .83rem; }
+.g-practice-review .review-hands h3 { margin: 10px 0 5px; font-size: .98rem; color: #254d3c; }
+.g-practice-review .review-hands ul { margin: 0; padding: 0; list-style: none; }
+.g-practice-review .review-hands li { padding: 6px 9px; border-bottom: 1px solid #d7dfd3; }
+.g-practice-review .review-hands li.mine { border: 1px solid #b9cbb6; border-radius: 6px; background: #e9efdf; }
+.g-practice-review .review-seat-heading { flex-wrap: wrap; gap: 4px 7px; font-size: .84rem; }
+.g-practice-review .review-seat-heading b { overflow-wrap: anywhere; }
+.g-practice-review .review-seat-heading small { color: #47624b; }
+.g-practice-review .review-latest-call { padding-inline: 4px; border-radius: 3px; background: #e1e7d9; }
+.g-practice-review .review-count { margin-left: auto; color: #5b6d61; font-variant-numeric: tabular-nums; }
+.g-practice-review .review-card { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 2px 4px; background: #fffdf5; color: #252e2b; border: 1px solid #c9d1c4; border-radius: 4px; font: 650 .93rem/1.2 Georgia,serif; white-space: nowrap; }
+.g-practice-review .review-card.red { color: #ad2e42; }
+.g-practice-review .review-card.joker { color: #6d498d; font-size: .82rem; }
+.g-practice-review .review-cards, .g-practice-review .review-card-line > div { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+.g-practice-review .review-card-line { margin-top: 7px; font-size: .83rem; }
+.g-practice-review .review-claim { margin-top: 8px; }
+.g-practice-review .review-claim ol { display: flex; flex-wrap: wrap; gap: 3px 8px; margin: 3px 0 0; padding: 0; list-style-position: inside; font-size: .86rem; }
+.g-practice-review .review-nav { padding: 8px 16px max(8px, env(safe-area-inset-bottom)); border-top: 1px solid #cbd5ca; background: #e9eee4; }
+.g-practice-review .review-progress output { min-width: 8.5em; color: #375344; font-size: .84rem; font-variant-numeric: tabular-nums; }
+.g-practice-review .review-progress input { flex: 1; min-width: 0; }
+.g-practice-review .review-turns { margin-top: 5px; }
+.g-practice-review .review-turns button { flex: 1; }
+.g-practice-review .review-turns button:last-child { background: #285b45; color: #fff; border-color: #285b45; }
+.g-practice-review .review-turns button:disabled { opacity: .45; }
+@media (max-width: 600px), (max-height: 500px) {
+  .modal.g-practice-review { height: calc(100dvh - 16px); }
+  .g-practice-review .review-body { padding: 8px; }
+  .g-practice-review .review-head { padding: 6px 12px; }
+  .g-practice-review .review-turns button { min-height: 42px; }
+}
 .g-records-dialog p { color: #bfd1bd; }
 .g-table-notice { margin: 0; color: #f3d994; font-size: .9rem; }
 .g-screen .g-choice-shortcut {
@@ -425,7 +481,8 @@ html:has(.g-screen) { scrollbar-gutter: stable; }
 .g-table-center:has(.g-setting-line) .g-sweep-title::before,
 .g-table-center:has(.g-setting-line) .g-sweep-title::after { display: none; }
 .g-setting-line { --setting-gap: clamp(2px, .5cqi, 5px); width: min(100%, 280px); }
-.g-setting-line h2 { margin: 0 0 5px; color: #f4dea3; font-size: 1rem; line-height: 1.25; }
+.g-setting-line h2 { display: flex; align-items: baseline; justify-content: center; gap: .25em; margin: 0 0 5px; color: #f4dea3; font-size: 1rem; line-height: 1.25; white-space: nowrap; }
+.g-setting-line h2 span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .g-setting-line ol { display: flex; flex-wrap: wrap; align-items: start; justify-content: center; gap: 5px var(--setting-gap); margin: 0; padding: 0; list-style: none; }
 .g-setting-line ol:has(li:nth-child(6)) {
   --setting-card-limit: clamp(30px, calc((var(--center-height) - 116px) * .355), 52px);

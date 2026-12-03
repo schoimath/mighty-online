@@ -80,3 +80,24 @@ test('a losing or interrupted check leaves legal moves, time and score intact; s
   assert.equal(other.view(1).game.choices.canDeclareSetting, false);
   assert.equal(other.view(1).scoreboard.rounds, 0);
 });
+
+test('only the leading defender gets a practice offer; declaring reveals their cards and credits their own pile', () => {
+  const room = openAsGuest();
+  Object.assign(room.round, {turn:4, trickNo:9, hands:[['D9','H2'],['H3','DJ'],['H4','DK'],['H5','DQ'],['SA','HA']],
+    scores:[0,14,0,0,0], captured:[[],[],[],[],[]], discarded:[]});
+  const job = room.settingCheckPosition(), proof = analyzeSetting(job);
+  assert.ok(room.finishSettingCheck(job,proof));
+  for (let seat = 0; seat < 5; seat++) {
+    const {game} = room.view(seat);
+    assert.equal(game.choices.canDeclareSetting,seat === 4);
+    assert.equal(game.choices.line,undefined);
+    if (seat !== 4) assert.throws(() => room.act(seat,room.revision,{type:'claim'}));
+  }
+  room.act(4,room.revision,{type:'claim'});
+  const {game} = room.hostView();
+  assert.equal(game.result.setting.claimant,4);
+  assert.equal(game.result.declarer,1);
+  assert.equal(game.result.points,14);
+  assert.equal(game.scores[4],5);
+  assert.deepEqual(game.result.setting.line,proof.line);
+});

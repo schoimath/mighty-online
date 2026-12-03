@@ -1,5 +1,7 @@
 import {handOutcome, isCoveredSeat, scoreTable, seatPile, seatStanding, settingPenaltyPile, signedScore} from "./score-ui.js";
 import {DECK, DEFAULT_RULES, leadSuit, mighty, pointsIn} from "./engine.js";
+import {preferredFriendCard} from "./friend-default.js";
+import {openPracticeReview} from "./practice-review-ui.js";
 import {VERSION} from "./release.js";
 import {jokerWasPlayed, withJokerStatus} from "./table-joker.js";
 import {seriesFromBoard} from "./table-series.js";
@@ -132,11 +134,6 @@ function suitPicker(label, field, suits, current) {
 }
 function button(label, name, enabled = true, style = "primary") {
   return `<button type="button" class="g-btn g-${style}" data-do="${name}"${enabled ? "" : " disabled"}>${label}</button>`;
-}
-function preferredFriendCard(trump, ownCards) {
-  const candidates = [mighty(trump), "JK"];
-  if (trump !== "N") candidates.push(trump + "A");
-  return candidates.find(card => !ownCards.has(card));
 }
 function updateDefaults(ui, view) {
   const signature = [view.phase, view.seat, view.turn, view.dealNo, view.trickNo, view.hand.join("."), view.bid?.points, view.bid?.suit, Boolean(view.choices.misdeal)].join("|");
@@ -300,7 +297,7 @@ function sweepMarkup(kind, points) {
 function emptyTableMarkup(ui, nameAt) {
   const {view} = ui;
   if (view.phase === "result") {
-    const outcome = (ui.sweep ? sweepMarkup(ui.sweep, view.result.points) : "") + settingLineMarkup(view);
+    const outcome = (ui.sweep ? sweepMarkup(ui.sweep, view.result.points) : "") + settingLineMarkup(view, nameAt);
     if (outcome) return outcome;
   }
   if (view.phase === "bid" || view.phase === "discard") return leadingBidMarkup(view, nameAt);
@@ -381,6 +378,7 @@ function renderTrick(ui, nameAt) {
     } else if (isMighty) {
       effect = " g-mighty-play";
       badge = mightyBadge();
+      landingSound = "mighty";
     } else if (freeJoker) {
       effect = " g-joker-play";
       badge = '<b class="g-joker-tag" aria-hidden="true">조커</b>';
@@ -751,7 +749,7 @@ function claimClick(ui, kind) {
   else if (result === false) finish();
 }
 
-function settingLineMarkup(view) {
+function settingLineMarkup(view, nameAt) {
   const setting = view.result?.setting;
   const line = setting?.line;
   if (view.phase !== "result" || !setting?.success || !Array.isArray(line) || !line.length ||
@@ -768,7 +766,8 @@ function settingLineMarkup(view) {
       <span class="g-setting-card${faceClass}" role="img" aria-label="${cardName(move.card)}">${cardFace(move.card)}</span>
       ${note ? `<small class="g-setting-note">${note}</small>` : ""}</li>`;
   }).join("");
-  return `<section class="g-setting-line" aria-label="주공의 세팅 카드 순서"><h2>세팅 성공</h2>
+  const name = escapeHtml(nameAt(setting.claimant ?? view.result.declarer));
+  return `<section class="g-setting-line" aria-label="${name}의 세팅 카드 순서"><h2><span title="${name}">${name}</span> · 세팅 성공</h2>
     <ol start="${firstTrick}" style="--setting-columns:${Math.min(5, line.length)}">${cards}</ol></section>`;
 }
 
@@ -849,11 +848,11 @@ function minutesAndSeconds(seconds) {
 function resultControls(view, ui) {
   const result = view.result;
   const setting = result.setting;
-  const recipient = setting?.success ? "주공이" : "야당이";
+  const recipient = setting?.success ? escapeHtml(nameAtSeat(ui, setting.claimant ?? result.declarer)) : "야당";
   const claimResult = setting ? `<div class="g-claim-outcome" data-success="${Boolean(setting.success)}">
     <strong>세팅 ${setting.success ? "성공" : "실패"}</strong>
     <p>남은 ${escapeHtml(setting.remainingTricks)}개 트릭에 ${setting.remainingPoints
-      ? `걸린 ${escapeHtml(setting.remainingPoints)}점을 ${recipient} 가져갔어요.` : "점수 카드가 없었어요."}</p>${settingPenaltyPile(view)}</div>` : "";
+      ? `걸린 ${escapeHtml(setting.remainingPoints)}점은 ${recipient}에게 돌아갔어요.` : "점수 카드가 없었어요."}</p>${settingPenaltyPile(view)}</div>` : "";
   const board = ui.options.scoreboard;
   const chipDelta = ui.options.chipDelta;
   const seat = ui.options.settlementSeat ?? view.seat;
@@ -891,6 +890,9 @@ function resultControls(view, ui) {
     if (ui.options.isHost && ui.options.onReplaySetup) {
       next += button(escapeHtml(ui.options.replaySetupLabel), "replay-setup", ui.options.nextRound?.status !== "starting", board?.complete ? "primary" : "secondary");
     }
+  }
+  if (typeof ui.options.getPracticeReview === "function") {
+    next += '<button type="button" class="g-btn g-secondary" data-do="practice-review" aria-haspopup="dialog">이 판 복기</button>';
   }
   let standings = board;
   if (!standings) {
@@ -980,7 +982,7 @@ function mountTable(root) {
         <div class="g-records-body"></div></div></dialog>
     <dialog class="modal g-claim-dialog" aria-labelledby="g-claim-title" aria-describedby="g-claim-description">
       <div class="modal-inner"><h2 id="g-claim-title">세팅을 선언할까요?</h2>
-        <p id="g-claim-description">남은 <b class="g-claim-count"></b>개 트릭을 모두 딸 수 있습니다. 선언하면 내 카드 순서를 모두에게 공개하고 바로 정산합니다.</p>
+        <p id="g-claim-description">내가 남은 <b class="g-claim-count"></b>개 트릭을 혼자 모두 딸 수 있어요. 선언하면 남은 트릭의 점수는 내가 가져가고, 내 카드 순서를 모두에게 보여준 뒤 판을 끝냅니다. 묻은 패의 점수는 주공에게 돌아가요.</p>
         <div class="room-actions"><button type="button" class="plain-button" data-do="cancel-claim" autofocus>취소</button><button type="button" class="primary-button" data-do="confirm-claim">세팅 선언하기</button></div>
       </div></dialog></div>`;
   soundControl(root.querySelector('[data-do="sound"]'));
@@ -1181,6 +1183,9 @@ function bind(ui) {
       return ui.root.querySelector(".g-records-dialog").showModal();
     }
     if (kind === "close-records") return ui.root.querySelector(".g-records-dialog").close();
+    if (kind === "practice-review" && ui.view.phase === "result") {
+      return openPracticeReview(ui.root.querySelector(".g-screen"),ui.options.getPracticeReview?.(),ui.options.onPracticeReviewOpen);
+    }
     if (kind === "rules") return ui.options.onRules?.();
     if (kind === "connect-lobby") return ui.options.onConnectLobby?.();
     if (kind === "leave") return ui.options.onLeave?.();
@@ -1360,6 +1365,7 @@ function collectTrick(ui) {
 export function clearGame(container) {
   const ui = cache.get(container);
   if (!ui) return;
+  container.querySelector(".g-practice-review[open]")?.close();
   clearTimeout(ui.timer);
   clearTimeout(ui.auctionTimer);
   clearTimeout(ui.friendTimer);
@@ -1564,9 +1570,9 @@ export function rulesContent(rules = DEFAULT_RULES, scoringVersion = TABLE_SCORI
     <p>다섯 명이 열 번의 트릭을 플레이합니다. 주공과 프렌드는 공약한 점수를 모으고, 나머지 플레이어는 이를 막습니다.</p>
     <h3>경매와 바닥패</h3><p>조커 한 장을 포함한 53장 중 각자 10장씩 받고 3장은 바닥에 둡니다. 첫 판은 1번 자리부터, 다음 판은 직전 판 프렌드부터 입찰합니다. 노프렌드였다면 직전 주공부터 시작합니다. ${bidRange} 기루다(으뜸 무늬)나 노기루다로 입찰하거나 패스하세요. 같은 점수에서는 노기루다가 무늬 공약보다 높습니다. 아무도 공약하지 않고 모두 패스하면 다시 나눕니다.</p><p>무늬 20점이 나오면 아직 패스하지 않은 다른 사람이 차례대로 노기루다 20점을 부르거나 패스할 수 있습니다. 그 사람의 첫 입찰 차례이고 딜미스 점수가 0점 이하면 딜미스도 가능합니다. 다른 사람이 모두 패스하면 무늬 20점이 낙찰되고, 노기루다 20점을 부르면 즉시 낙찰됩니다.</p>
     <p>경매의 승자인 주공은 바닥패를 가져와 3장을 묻습니다. 이때 기루다를 바꾸려면 공약을 2점 이상 올려야 합니다. 묻은 점수는 주공 팀의 점수입니다.</p>${opening}
-    <h3>프렌드</h3><p>주공이 부른 카드를 가진 사람이 프렌드입니다. 기본 선택은 마이티, 조커, 기루다 A 순서이며 주공이 들고 있거나 묻은 카드는 건너뜁니다. 셋 다 주공에게 있으면 노프렌드가 기본입니다. 노기루다에서는 마이티와 조커가 모두 주공에게 있으면 노프렌드입니다. 부른 카드가 나오면 모두에게 정체가 공개됩니다.${firstFriend} 노프렌드를 선택하거나 주공이 가진 카드나 묻은 카드를 부르면 혼자 플레이합니다.</p>
+    <h3>프렌드</h3><p>주공이 부른 카드를 가진 사람이 프렌드입니다. 기본 선택은 마이티, 조커, 가장 높은 기루다 순서이며 주공이 들고 있거나 묻은 카드는 건너뜁니다. 예를 들어 마이티·조커·기루다 A가 주공에게 있으면 기루다 K가 기본입니다. 해당하는 카드가 없으면 노프렌드입니다. 부른 카드가 나오면 모두에게 정체가 공개됩니다.${firstFriend} 노프렌드를 선택하거나 주공이 가진 카드나 묻은 카드를 부르면 혼자 플레이합니다.</p>
     <h3>카드 내기</h3><p>주공부터 한 장씩 냅니다. 선이 낸 무늬가 손에 있으면 따라야 합니다. 마이티와 조커는 무늬에 관계없이 낼 수 있습니다. 첫 트릭에서는 다른 무늬를 낼 수 있으면 기루다로 시작할 수 없습니다. 트릭을 이긴 사람이 다음 선입니다.</p>
-    <h3>세팅</h3><p>주공이 1~9트릭에서 선을 잡고, 다른 네 사람이 어떤 카드를 내도 남은 트릭을 혼자 모두 딸 수 있다고 확인되면 손패 옆에 세팅 선언 버튼이 나타납니다. 선언을 확인하면 남은 점수 카드는 주공이 가져가고, 주공이 낼 수 있는 카드 순서 하나를 보드 중앙에 공개한 뒤 정산합니다. 마지막 트릭에는 각자 남은 카드를 냅니다.</p>
+    <h3>세팅</h3><p>주공·프렌드·야당 누구든 1~9트릭에서 선을 잡으면 세팅할 수 있습니다. 다른 네 사람이 어떻게 내도 남은 트릭을 혼자 모두 딸 수 있다고 확인되면 내 손패 옆에만 세팅 선언 버튼이 나타납니다. 선언하면 남은 트릭의 점수는 선언자에게, 묻은 점수는 주공에게 돌아갑니다. 선언자의 카드 순서를 보드 중앙에 공개하고 판을 끝냅니다. 마지막 트릭은 직접 플레이합니다.</p>
     <h3>마이티와 조커</h3><p>가장 센 카드는 스페이드 A입니다. 스페이드가 기루다일 때는 다이아몬드 A가 마이티입니다. 그다음은 조커, 기루다, 선의 무늬 순입니다. 같은 무늬 안에서는 A가 가장 높고 2가 가장 낮습니다.</p>
     <p>${jokerTiming}</p>
     <p>${jokerCallFrom} 선이 클로버 3으로 조커콜을 선언할 수 있습니다. 조커를 가진 사람은 조커 또는 마이티를 내야 하며, 조커는 그 트릭에서 가장 약합니다. 클로버가 기루다일 때의 조커콜 카드는 스페이드 3입니다. 조커가 한 번 나오면 손패의 조커콜 표식이 사라지고 그 카드는 일반 3으로 냅니다.</p>

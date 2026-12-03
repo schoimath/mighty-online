@@ -2,6 +2,7 @@ import {botObservation, DEFAULT_RULES, legalPlays, validateRules} from './engine
 import {applyAction, canDeclareSetting, concealNextDeal, createGame, getTableBotObservation, getView, getSpectatorView, resolveSetting} from './table-deal.js';
 import {jokerWasPlayed, withJokerStatus} from './table-joker.js';
 import {shouldDeclareSetting} from './bot-setting.js';
+import {isCompletedPracticeReplay, recordPracticeTurn, startPracticeReplay} from './practice-replay.js';
 import {roundScoringVersion, settlements, TABLE_SCORING_VERSION} from './table-scoring.js';
 import {HUMAN_TURN_MS, MISDEAL_REVEAL_MS, normalizeGameSpeed, THINKING_TIME_MS} from './table-timing.js';
 import {commonModelChoice, decideTableTurn, hasSeatMemory, isExternalModel, isModelId, isRandomSeatModel, isSelectableModel, memoryForReplacement, modelsForChoice} from './lab/table-agents.js';
@@ -48,12 +49,15 @@ export class HostSession {
   #settingCheck = null;
   #practiceBanks = Array(5).fill(null);
   #practiceDeadline = null;
+  #recordPractice;
+  #practiceReplay = null;
   #lastTimedAction = null;
   chipHandId = null;
   #chipRevision = -1;
 
-  constructor(hostName, rules = DEFAULT_RULES, botModels, roundLimit = null, {publicRoom = false, hostSpectator = false, pace, modelChoice = commonModelChoice(botModels)} = {}) {
+  constructor(hostName, rules = DEFAULT_RULES, botModels, roundLimit = null, {publicRoom = false, hostSpectator = false, pace, modelChoice = commonModelChoice(botModels), practiceReplay = false} = {}) {
     this.publicRoom = publicRoom === true;
+    this.#recordPractice = practiceReplay === true && !this.publicRoom;
     this.pace = normalizeGameSpeed(pace);
     this.#hostName = hostName;
     this.players = Array(5).fill(null);
@@ -504,6 +508,8 @@ export class HostSession {
     this.round = round;
     this.#resetBotMemory();
     this.players = this.players.map((p, i) => p && !p.bot ? p : this.botPlayer(i));
+    this.#practiceReplay = this.#recordPractice && !this.chipHandId && !this.connections.size
+      ? startPracticeReplay(round, this.hostSeat, this.players.map(p => p.name)) : null;
     this.#practiceBanks = this.players.map(player => this.chipHandId || player.bot ? null : THINKING_TIME_MS);
     this.#settingCheck = null;
     this.#lastTimedAction = null;
@@ -553,6 +559,7 @@ export class HostSession {
   returnToRoom() {
     if (this.round?.phase !== 'result') throw new Error('게임을 끝낸 후 대기실로 돌아갈 수 있습니다.');
     this.round = null;
+    this.#practiceReplay = null;
     this.chipHandId = null;
     this.#chipRevision = -1;
     this.#dealtPlayers = null;
@@ -585,7 +592,7 @@ export class HostSession {
     if (this.chipHandId || !this.round || !canDeclareSetting(this.round, this.round.turn)) return null;
     if (this.#settingCheck?.revision === this.revision) return this.#settingCheck.pending;
     const {phase, turn, declarer, trickNo, trick, hands, bid, rules} = this.round;
-    // The hands stay on the practice authority. Network snapshots disclose only a proven offer to the declarer.
+    // Keep all hands on the authority. Only the current leader receives a proven offer.
     const pending = !this.botTurn || shouldDeclareSetting(botObservation(this.round, turn))
       ? structuredClone({phase, turn, declarer, trickNo, trick, hands, bid, rules}) : null;
     this.#settingCheck = {revision:this.revision, pending, proof:null};
@@ -596,7 +603,7 @@ export class HostSession {
     const check = this.#settingCheck;
     if (!position || check?.pending !== position || check.revision !== this.revision) return false;
     check.pending = null;
-    if (verdict?.success !== true || !Array.isArray(verdict.line) || verdict.line.length !== position.hands[position.declarer].length) return false;
+    if (verdict?.success !== true || !Array.isArray(verdict.line) || verdict.line.length !== position.hands[position.turn].length) return false;
     check.proof = verdict;
     return true;
   }
@@ -606,8 +613,9 @@ export class HostSession {
   }
 
   #declareSetting(seat) {
-    if (!this.#hasSettingProof(seat)) throw new Error('남은 트릭을 모두 딸 수 있는 주공만 세팅을 선언할 수 있습니다.');
+    if (!this.#hasSettingProof(seat)) throw new Error('선을 잡고 남은 트릭을 혼자 모두 딸 수 있을 때만 세팅을 선언할 수 있습니다.');
     resolveSetting(this.round, seat, this.#settingCheck.proof);
+    recordPracticeTurn(this.#practiceReplay, this.round, seat, {type:'claim'});
     this.#settingCheck = null;
     this.#finishPracticeTurn(seat, Date.now());
     this.#recordResult();
@@ -627,6 +635,12 @@ export class HostSession {
 
   get practiceRevealUntil() { return this.chipHandId ? 0 : this.round?.lastMisdeal?.until ?? 0; }
   get activeTurnDeadline() { return this.#practiceDeadline; }
+  get hasCompletedPracticeReplay() {
+    return Boolean(!this.chipHandId && this.round?.result && isCompletedPracticeReplay(this.#practiceReplay));
+  }
+  completedPracticeReplay() {
+    return this.hasCompletedPracticeReplay ? structuredClone(this.#practiceReplay) : null;
+  }
 
   #startPracticeTurn() {
     const bank = this.#practiceBanks[this.round.turn];
@@ -650,7 +664,7 @@ export class HostSession {
     const view = getTableBotObservation(this.round, seat);
     const memory = isExternalModel(modelId) ? this.#botMemory[seat] : memoryForReplacement(modelId, this.#guestDecisions[seat]);
     const decision = decideTableTurn({modelId, view, memory});
-    this.#applyTurn(seat, decision.action, decision.memory);
+    this.#applyTurn(seat, decision.action, decision.memory, true);
     this.#lastTimedAction = {seat, revision:this.revision};
     return true;
   }
@@ -677,7 +691,7 @@ export class HostSession {
     this.#guestDecisions = Array.from({length:5}, () => []);
   }
 
-  #applyTurn(seat, action, memory) {
+  #applyTurn(seat, action, memory, assisted = false) {
     const now = Date.now();
     const dealNo = this.round.dealNo;
     // Keep only the departing player's own decision history for a possible
@@ -690,6 +704,7 @@ export class HostSession {
       action = {...action, jokerCall:false};
     }
     applyAction(this.round, seat, action, undefined, track ? this.#guestDecisions[seat] : undefined);
+    recordPracticeTurn(this.#practiceReplay, this.round, seat, action, assisted);
     if (action.type === 'misdeal') {
       Object.assign(this.round.lastMisdeal, {name:this.players[seat].name, until:now + MISDEAL_REVEAL_MS});
     }

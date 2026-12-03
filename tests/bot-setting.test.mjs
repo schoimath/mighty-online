@@ -39,6 +39,23 @@ test('the bot keeps playing if an unseen Mighty or an undrawn trump could win', 
   }
 });
 
+test('a non-declarer bot can claim from its own hand and public tricks without seeing the buried cards', () => {
+  const round = drawTrumps();
+  round.declarer = round.bid.seat = 0;
+  const room = new HostSession('방장', undefined, Array(5).fill('heuristic'));
+  room.start();
+  Object.assign(room.round,round);
+  const view = botObservation(room.round,1);
+  assert.deepEqual(view.discarded,[]);
+  assert.deepEqual(view.knownKitty,[]);
+  assert.ok(shouldDeclareSetting(view));
+  const job = room.settingCheckPosition();
+  assert.ok(room.finishSettingCheck(job,analyzeSetting(job)));
+  assert.ok(room.tryBotClaim());
+  assert.equal(room.round.result.setting.claimant,1);
+  assert.equal(room.round.result.declarer,0);
+});
+
 test('the bot can claim with a forced Joker call but plays out a final Joker under both rules', () => {
   const round = position([['C2','JK'], ['C3','HK'], ['D8','S8'], ['D4','H4'], ['H6','S6']], 'N');
   assert.equal(shouldDeclareSetting(botObservation(round, 1)), true);

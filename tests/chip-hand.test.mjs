@@ -312,6 +312,14 @@ test('a timed-out chip decision or a departing player can be handled by the assi
     assert.deepEqual(after.game.bidHistory,[]);
     assert.equal(after.bots[0],leaving);
     const {until} = after.game.lastMisdeal;
+    const record = t.row().state.gameRecord;
+    assert.equal(record.deals.length,2);
+    assert.deepEqual(record.deals[0].events, [
+      ...(leaving ? [{type:'substitution',seat:0,reason:'left'}] : []),
+      {type:'misdeal',seat:0,source:leaving ? 'substitute' : 'timeout'}
+    ]);
+    assert.deepEqual(record.deals[1].hands,t.row().state.round.hands);
+    assert.deepEqual(record.deals[1].kitty,t.row().state.round.kitty);
     if (leaving) {
       const pace = await t.call(host,'pace',{pace:'fast'},until-1);
       assert.equal(pace.dueAt,until);
@@ -510,6 +518,47 @@ test('only the declarer receives verified eligibility; a stale or unproven chip 
       assert.equal(played.game.trick[0].card,'HA');
       assert.equal(t.charges(),0);
     }
+  }
+});
+
+test('chip proofs belong to the leader even with identical hands and declarer; only their account can confirm or retry', async () => {
+  const hands = [['S4','C2'],['SA','HA'],['H2','D9'],['H3','DK'],['H4','DQ']];
+  const captured = [DECK.filter(c => pointsIn([c]) && !hands.flat().includes(c)),[],[],[],[]];
+  const round = Object.assign(createGame(),{phase:'play',turn:1,declarer:0,trickNo:9,hands,discarded:[],kitty:[],
+    bid:{suit:'N',points:14,seat:0},call:{kind:'none'},captured,scores:captured.map(cards=>cards.length)});
+  const action = {type:'claim', claimant:0, line:[{card:'C2'}]};
+  for (const turn of [1,0]) {
+    const t = table({...round,turn});
+    for (const id of [host,guest]) await t.call(id,'ready',game);
+    const opening = await t.call(host,'start',game);
+    const participant = await t.call(guest,'view');
+    const observer = await t.call(null,'watch');
+    assert.equal(opening.game.choices.canDeclareSetting,false);
+    assert.equal(participant.game.choices.canDeclareSetting,turn === 1);
+    for (const view of [opening.publicGame, observer.game]) {
+      assert.equal(view.choices.canDeclareSetting,false);
+      assert.equal(view.choices.settingGuaranteed,undefined);
+      assert.equal(view.result,null);
+    }
+    await assert.rejects(t.call(host,'act',{revision:0,action}));
+    if (turn === 0) {
+      assert.equal(t.charges(),0);
+      continue;
+    }
+    const done = await t.call(guest,'act',{revision:0,action});
+    assert.equal(done.game.result.setting.claimant,1);
+    assert.equal(done.game.result.points,captured[0].length);
+    assert.equal(done.game.scores[1],4);
+    assert.deepEqual(done.game.result.setting.line.map(p=>p.card).sort(),['HA','SA']);
+    const recorded = t.row().state.gameRecord;
+    assert.deepEqual(recorded.deals.at(-1).events.at(-1),{type:'claim',seat:1,source:'human'});
+    assert.equal(recorded.result.setting.claimant,1);
+    assert.deepEqual(recorded.result.setting.line,done.game.result.setting.line);
+    assert.deepEqual(recorded.result.deltas,done.deltas);
+    assert.deepEqual((await t.call(null,'watch')).game.result.setting,done.game.result.setting);
+    assert.equal((await t.call(guest,'act',{revision:0,action})).revision,done.revision);
+    await assert.rejects(t.call(host,'act',{revision:0,action}),{status:409});
+    assert.equal(t.charges(),1);
   }
 });
 

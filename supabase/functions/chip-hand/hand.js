@@ -7,6 +7,7 @@ import {handSeries} from '../../../table-series.js';
 import {jokerWasPlayed, withJokerStatus} from '../../../table-joker.js';
 import {createTableRunner, hasSeatMemory, isExternalModel, isModelId, memoryForReplacement} from '../../../lab/table-agents.js';
 import {botTurnDelay, HUMAN_TURN_MS, MISDEAL_REVEAL_MS, normalizeGameSpeed, paceMultiplier, THINKING_TIME_MS} from '../../../table-timing.js';
+import {beginGameRecord, checkGameRecordPosition, recordAcceptedMove, recordSubstitution} from './game-record.js';
 
 const RECONNECT_MS = 120_000;
 const CATCHUP_BUDGET_MS = 120;
@@ -103,6 +104,7 @@ function createState(spec, manifest, now) {
     round:createGame({firstSeat:spec.firstSeat, rules:spec.rules}), bots:spec.seats.map(id => id === null),
     thinkingTime:spec.seats.map(id => id ? THINKING_TIME_MS : 0),
     history:Array.from({length:5}, () => []), memory:Array(5).fill(null), dueAt:null};
+  state.gameRecord = beginGameRecord(state.round, state.bots, state.models);
   updateSoloPresence(state, now);
   scheduleTurn(state, now);
   return state;
@@ -118,7 +120,7 @@ function nameAt(row, seat) {
 const settingProofs = new Map();
 function settingProof(round, seat) {
   if (!canDeclareSetting(round, seat)) return null;
-  const key = JSON.stringify([round.declarer, round.trickNo, round.bid.suit, round.rules, round.hands]);
+  const key = JSON.stringify([seat, round.trickNo, round.bid.suit, round.rules, round.hands]);
   if (!settingProofs.has(key)) {
     if (settingProofs.size >= 64) settingProofs.delete(settingProofs.keys().next().value);
     settingProofs.set(key, analyzeSetting(round));
@@ -165,16 +167,19 @@ export function publicHandReceipt(row, now = Date.now()) {
   return {...receipt, publicGame:receipt.game};
 }
 
-function replaceSeat(state, seat) {
+function replaceSeat(state, seat, reason) {
+  checkGameRecordPosition(state);
   if (hasSeatMemory(state.models[seat])) {
     state.memory[seat] = memoryForReplacement(state.models[seat], state.history[seat]);
     state.history[seat] = [];
   }
   state.bots[seat] = true;
+  recordSubstitution(state,seat,reason);
 }
 
-function move(row, action, now, memory = null, botTime = now) {
+function move(row, action, now, memory = null, botTime = now, source = 'human') {
   const s = row.state, r = s.round, seat = r.turn, before = r.dealNo;
+  checkGameRecordPosition(s);
   const name = nameAt(row, seat);
   const track = !s.bots[seat] && hasSeatMemory(s.models[seat]);
   if (action?.type === 'claim') {
@@ -196,6 +201,7 @@ function move(row, action, now, memory = null, botTime = now) {
       if (entry) entry.name = name;
     }
   }
+  recordAcceptedMove(s, before, seat, action.type, source);
   scheduleTurn(s, now, botTime, seat);
   if (r.result) { s.memory.fill(null); s.history = []; }
 }
@@ -215,7 +221,7 @@ function advanceDue(row, now, catchup) {
   for (let i = 0; i < limit && !s.round.result && due <= now; i++) {
     const seat = s.round.turn;
     if (!s.bots[seat] && s.soloPresenceUntil != null && s.soloPresenceUntil <= now) {
-      replaceSeat(s, seat);
+      replaceSeat(s, seat, 'disconnected');
       s.soloPresenceUntil = null;
     }
     const assisted = !s.bots[seat];
@@ -225,7 +231,8 @@ function advanceDue(row, now, catchup) {
     const next = !assisted && shouldDeclareSetting(view) && settingProof(s.round, seat)?.success
       ? {action:{type:'claim'}}
       : run({modelId:s.models[seat], view, memory});
-    move(row, next.action, now, next.memory, catchup && !finishing && !assisted ? due : now);
+    const source = assisted ? 'timeout' : row.seats[seat] ? 'substitute' : 'ai';
+    move(row, next.action, now, next.memory, catchup && !finishing && !assisted ? due : now, source);
     if (assisted) s.lastTimedAction = {seat, revision:row.revision + 1};
     if (finishing && !s.round.result) s.dueAt = Math.max(now, revealUntil(s));
     due = s.dueAt;
@@ -315,7 +322,7 @@ async function controlHand(input, id, db, hand, now, show) {
     const leaving = departedSeats.filter(seat => row.seats[seat] && !row.state.bots[seat]);
     if (!leaving.length) break;
     check(retry < 4, '차례가 바뀌었습니다. 다시 시도해 주세요.', 409);
-    for (const seat of leaving) replaceSeat(row.state, seat);
+    for (const seat of leaving) replaceSeat(row.state, seat, 'host-handoff');
     updateSoloPresence(row.state, now);
     if (leaving.includes(row.state.round.turn)) scheduleTurn(row.state, now);
     context = await save(row);
@@ -373,7 +380,7 @@ export async function operateHand(input, accountId, db, now = Date.now(), playba
       if (s.bots[seat] && !finish) break;
       check(retry < 4, '차례가 바뀌었습니다. 다시 시도해 주세요.', 409);
       if (!s.bots[seat]) {
-        replaceSeat(s, seat);
+        replaceSeat(s, seat, 'left');
         updateSoloPresence(s, now);
         if (s.round.turn === seat) scheduleTurn(s, now);
       }
@@ -400,8 +407,12 @@ export async function operateHand(input, accountId, db, now = Date.now(), playba
       else move(row, input.action, now);
       row = await db.save(row);
     }
-    if (claiming) check(row.state.round.result?.setting?.success && row.state.round.declarer === seat,
-      '차례가 바뀌었습니다. 현재 패를 확인해 주세요.', 409);
+    if (claiming) {
+      const result = row.state.round.result;
+      // Previous releases only permitted the declarer and did not store a claimant.
+      check(result?.setting?.success && (result.setting.claimant ?? result.declarer) === seat,
+        '차례가 바뀌었습니다. 현재 패를 확인해 주세요.', 409);
+    }
   } else {
     const renew = op === 'view' && seat >= 0 && !state.bots[seat] && !state.round.result &&
       state.soloPresenceUntil != null && state.soloPresenceUntil - now <= 45_000;

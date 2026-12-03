@@ -10,20 +10,20 @@ function position(hands, suit='H', rules={}, declarer=0) {
 }
 
 // Independent, intentionally uncompressed AND/OR search over individual legal
-// cards. All four followers choose in order, including the declarer's friend.
-function exhaustive(state) {
-  const {declarer, turn, hands, trick} = state;
+// cards. All four followers choose in order, regardless of team.
+function exhaustive(state, claimant=state.turn) {
+  const {turn, hands, trick} = state;
   if (trick.length === 5) {
-    if (winningPlay(state).seat !== declarer) return false;
-    return !hands[declarer].length || exhaustive({...state,turn:declarer,trick:[],trickNo:state.trickNo+1});
+    if (winningPlay(state).seat !== claimant) return false;
+    return !hands[claimant].length || exhaustive({...state,turn:claimant,trick:[],trickNo:state.trickNo+1},claimant);
   }
   const choices = legalPlays(state,hands[turn]);
   const play = move => {
     const nextHands = [...hands];
     nextHands[turn] = hands[turn].filter(card => card !== move.card);
-    return exhaustive({...state,hands:nextHands,turn:(turn+1)%5,trick:[...trick,{seat:turn,...move}]});
+    return exhaustive({...state,hands:nextHands,turn:(turn+1)%5,trick:[...trick,{seat:turn,...move}]},claimant);
   };
-  return turn===declarer ? choices.some(play) : choices.every(play);
+  return turn===claimant ? choices.some(play) : choices.every(play);
 }
 
 test('claim requires the declarer to take even a pointless trick and never relies on the friend', () => {
@@ -73,6 +73,7 @@ test('exact result agrees with a separate full engine-move search across small d
     }
     const hands=Array.from({length:5},(_,seat)=>shuffled.slice(seat*count,seat*count+count));
     const state=position(hands,trump,{allowLastJoker:!!(i%2),allowFirstJokerCall:!!(i%4)},declarer);
+    state.turn=(declarer+i%5)%5;
     if(i%7===0) state.trickNo=1;
     const original=structuredClone(state);
     const verdict=exhaustive(state);
@@ -89,7 +90,8 @@ test('ten winning trumps can be claimed with arbitrary off-suit discards', () =>
   const game=position([cards,...Array.from({length:4},(_,i)=>side.slice(10*i,10*i+10))]);
   assert.deepEqual(analyzeSetting(game,{maxWork:1}),{success:false,indeterminate:true});
   assert.equal(canSweepRemaining(game),true);
-  assert.throws(()=>canSweepRemaining({...game,turn:3}));
+  assert.equal(canSweepRemaining({...game,turn:3}),false);
+  assert.throws(()=>canSweepRemaining({...game,turn:null}));
   assert.throws(()=>canSweepRemaining({...game,trick:[{seat:0,card:'H5'}]}));
 });
 

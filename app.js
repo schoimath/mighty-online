@@ -508,12 +508,12 @@ $('public-tables').addEventListener('click', event => {
   openForm(kind, button.dataset.publicCode, button.dataset.publicIntent, Number(button.dataset.publicSlot), true);
 });
 
-function pauseCountdownForDialog() {
+function pauseCountdownForDialog(dialog = $('modal')) {
   if (mode === 'public') {
     if (!snapshot?.isHost || snapshot.nextRound?.status !== 'running' || publicModalPause) return;
     const lobby = publicLobby, handId = snapshot.chipHandId;
     const paused = publicModalPause = publicAction('next',{wanted:false});
-    $('modal').addEventListener('close', async () => {
+    dialog.addEventListener('close', async () => {
       const receipt = await paused;
       if (publicModalPause !== paused) return;
       publicModalPause = null;
@@ -525,7 +525,7 @@ function pauseCountdownForDialog() {
   if (!authority || nextRound.state?.status !== 'running') return;
   nextRound.pause();
   const paused = nextRound.state;
-  $('modal').addEventListener('close', () => {
+  dialog.addEventListener('close', () => {
     if (nextRound.state === paused && resultKey() === paused.key) nextRound.resume();
   }, {once:true});
 }
@@ -1251,6 +1251,7 @@ function draw() {
   showScreen('game');
   const remote = chipReader?.handId === snapshot.chipHandId ? chipReader?.current : null;
   const practice = mode === 'practice' ? snapshot : null;
+  const reviewSession = practice?.game.result && authority?.hasCompletedPracticeReplay ? authority : null;
   const serverOnly = mode === 'resume' || mode === 'spectate';
   const useRoomSettings = remote?.game.result && !serverOnly;
   const host = Boolean(authority) || (mode === 'public' && snapshot.isHost);
@@ -1274,6 +1275,8 @@ function draw() {
     modelLabels:remote ? remote.models.map((id,i) => remote.bots[i] ? modelLabel(id) : '') :
       snapshot.players.map(p => p?.bot && p.modelId ? modelLabel(p.modelId) : ''),
     replaySetupLabel: mode === 'practice' ? (snapshot.scoreboard?.complete ? '새 연습 경기 설정' : '규칙·AI 바꿔서 시작') : '대기실로 돌아가기',
+    getPracticeReview:reviewSession ? () => reviewSession.completedPracticeReplay() : undefined,
+    onPracticeReviewOpen:reviewSession ? pauseCountdownForDialog : undefined,
     nextRound:authority ? nextRound.state : snapshot.nextRound, departing:Boolean(departureHand),
     onResultShown() {
       if (departureHand && departureHand === currentHandKey()) {
@@ -1596,7 +1599,7 @@ function openPracticeSetup() {
     } else {
       pauseDirectory();
       mode = 'practice';
-      authority = new HostSession(nickname, rules, undefined, selectedLimit(event.currentTarget), {pace, modelChoice});
+      authority = new HostSession(nickname, rules, undefined, selectedLimit(event.currentTarget), {pace, modelChoice, practiceReplay:true});
     }
     closeModal();
     startRound();
