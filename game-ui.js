@@ -6,7 +6,7 @@ import {openPracticeReview} from "./practice-review-ui.js";
 import {VERSION} from "./release.js";
 import {jokerWasPlayed, withJokerStatus} from "./table-joker.js";
 import {seriesFromBoard} from "./table-series.js";
-import {playTableSound, soundControl, toggleSound} from "./sound.js";
+import {playRoundResultSound, playTableSound, soundControl, toggleSound} from "./sound.js";
 import {AUCTION_BEAT_MS, FRIEND_ANNOUNCEMENT_MS, MISDEAL_REVEAL_MS, normalizeGameSpeed, paceMultiplier, tableDelay} from "./table-timing.js";
 import {settlementDetails, settlements, LEGACY_TABLE_SCORING_VERSION, TABLE_SCORING_VERSION} from "./table-scoring.js";
 import {settlements as archivedSettlements} from "./lab/scoring.js";
@@ -30,6 +30,12 @@ function longestSuit(hand, availableSuits) {
   for (const card of hand) if (card !== "JK") lengths[card[0]]++;
   return availableSuits.reduce((best, suit) =>
     (lengths[suit] ?? -1) > (lengths[best] ?? -1) ? suit : best, availableSuits[0]);
+}
+export function auctionPointsForSuit(bids, suit, previousPoints) {
+  const points = bids.filter(bid => bid.suit === suit).map(bid => bid.points);
+  if (!points.length) return undefined;
+  if (suit !== "N" && points.includes(previousPoints)) return previousPoints;
+  return Math.min(...points);
 }
 function bidSeat(seat) {
   return `<span class="g-bid-seat g-avatar-${seat}" aria-label="${seat + 1}번 자리">${seat + 1}</span>`;
@@ -124,7 +130,7 @@ function updateDefaults(ui, view) {
   ui.pendingCard = null;
   const bids = view.choices.bids || [];
   ui.bidSuit = longestSuit(view.hand, [...new Set(bids.map(bid => bid.suit))]);
-  ui.bidPoints = bids.find(bid => bid.suit === ui.bidSuit)?.points;
+  ui.bidPoints = auctionPointsForSuit(bids, ui.bidSuit);
   ui.contractIndex = Math.max(0, (view.choices.contracts || []).findIndex(c => c.points === view.bid?.points && c.suit === view.bid?.suit));
   ui.contractPointsBySuit = new Map();
   const friends = view.choices.friends || [];
@@ -1199,8 +1205,7 @@ function bind(ui) {
     } else if (field === "jokerCall") ui.jokerCall = el.checked;
     else ui[field] = ["bidPoints", "contractIndex"].includes(field) ? Number(el.value) : el.value;
     if (field === "bidSuit") {
-      const bids = ui.view.choices.bids.filter(b => b.suit === ui.bidSuit);
-      if (!bids.some(b => b.points === ui.bidPoints)) ui.bidPoints = bids[0].points;
+      ui.bidPoints = auctionPointsForSuit(ui.view.choices.bids, ui.bidSuit, ui.bidPoints);
     }
     redraw(ui);
   });
@@ -1244,7 +1249,7 @@ function displayLatest(ui) {
     ui.root.querySelector(".g-friend-call").hidden = true;
   }
   ui.sweep = roundSweep(view, ui.options);
-  if (ui.sweep && previous && previous.phase !== "result") playTableSound(ui.sweep);
+  playRoundResultSound(previous?.phase, view, ui.options.settlementSeat, ui.sweep);
   ui.view = view;
   updateDefaults(ui, view);
   redraw(ui, newDeal);

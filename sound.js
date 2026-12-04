@@ -1,4 +1,5 @@
 import {fanfareSeconds, fillMightyFanfare} from "./mighty-fanfare.js";
+import {handOutcome} from "./score-ui.js";
 
 const AudioEngine = window.AudioContext || window.webkitAudioContext;
 const storageKey = "mighty-sound";
@@ -9,7 +10,7 @@ let context;
 let output;
 let resuming;
 let lastLanding = -Infinity;
-let settingChimeEnd = 0;
+let resultAccentEnd = 0;
 const buffers = new Map();
 const tableGain = .34;
 const chimes = {
@@ -18,6 +19,32 @@ const chimes = {
   backrun: [523.25, 392, 329.63],
   jokerCall: [698.46, 932.33]
 };
+
+// Each note gives its onset, duration, frequency and relative level.
+const verdictNotes = {
+  victory: [[0,.25,293.66,.58],[.115,.25,369.99,.54],[.235,.30,440,.54],
+    [.40,.59,587.33,.65],[.40,.51,369.99,.27],[.40,.53,293.66,.25]],
+  defeat: [[0,.33,349.23,.55],[.20,.35,311.13,.48],
+    [.43,.60,261.63,.56],[.43,.52,155.56,.24],[.43,.57,196,.19]]
+};
+
+function verdictSound(kind) {
+  const notes = verdictNotes[kind], bright = kind === "victory", rate = context.sampleRate;
+  const duration = Math.max(...notes.map(([at, length]) => at + length));
+  const buffer = context.createBuffer(1, Math.ceil(duration * rate), rate);
+  const samples = buffer.getChannelData(0);
+  for (const [at, length, hz, level] of notes) {
+    const start = Math.round(at * rate), end = Math.min(samples.length, Math.round((at + length) * rate));
+    for (let i = start; i < end; i++) {
+      const t = (i - start) / rate, phase = 2 * Math.PI * hz * t;
+      const envelope = Math.min(1, t / (bright ? .009 : .024), (end-1-i) / (rate * .08));
+      const fundamental = Math.sin(phase) * Math.exp(-t / (bright ? .24 : .29));
+      const harmonics = (.22 * Math.sin(2 * phase) + (bright ? .13 : .035) * Math.sin(3 * phase)) * Math.exp(-t / .095);
+      samples[i] += .75 * level * envelope * (fundamental + harmonics);
+    }
+  }
+  return buffer;
+}
 
 const cues = {
   deal: {duration: .20, strokes: [0, .045, .093], decay: .019, tone: 125, tap: .10},
@@ -52,6 +79,7 @@ function paperSound(cue) {
 }
 
 function makeSound(kind) {
+  if (kind === "victory" || kind === "defeat") return verdictSound(kind);
   if (kind === "mighty") {
     const rate = context.sampleRate;
     const buffer = context.createBuffer(1, Math.ceil(fanfareSeconds * rate), rate);
@@ -191,8 +219,24 @@ export function playTableSound(kind, bid) {
   }
   source.connect(output);
   source.onended = () => source.disconnect();
-  // An immediate verdict can arrive while the declaration is still ringing.
-  if (kind === "setting") settingChimeEnd = context.currentTime + source.buffer.duration;
-  if (kind === "run" || kind === "backrun") source.start(Math.max(context.currentTime, settingChimeEnd));
-  else source.start();
+  // An immediate verdict can arrive with both a setting declaration and a sweep.
+  // Keep the distinct musical cues intelligible, without delaying the UI.
+  const sweep = kind === "run" || kind === "backrun";
+  if (sweep || kind === "victory" || kind === "defeat") {
+    const now = context.currentTime, when = resultAccentEnd > now ? resultAccentEnd + .035 : now;
+    if (sweep) resultAccentEnd = when + source.buffer.duration;
+    source.start(when);
+  } else {
+    if (kind === "setting") resultAccentEnd = context.currentTime + source.buffer.duration;
+    source.start();
+  }
+}
+
+// Called at the displayed result, after the final trick has left the board.
+// Mounting an already-finished hand or repainting it should stay quiet.
+export function playRoundResultSound(previousPhase, view, settlementSeat, sweep) {
+  if (!previousPhase || previousPhase === "result" || view.phase !== "result" || !view.result) return;
+  if (sweep) playTableSound(sweep);
+  const {won} = handOutcome(view.result, settlementSeat ?? view.seat, view.bid.suit, sweep);
+  if (won !== null) playTableSound(won ? "victory" : "defeat");
 }
