@@ -5,7 +5,7 @@ import {shouldDeclareSetting} from './bot-setting.js';
 import {isCompletedPracticeReplay, recordPracticeTurn, startPracticeReplay} from './practice-replay.js';
 import {roundScoringVersion, settlements, TABLE_SCORING_VERSION} from './table-scoring.js';
 import {HUMAN_TURN_MS, MISDEAL_REVEAL_MS, normalizeGameSpeed, THINKING_TIME_MS} from './table-timing.js';
-import {commonModelChoice, decideTableTurn, hasSeatMemory, isExternalModel, isModelId, isRandomSeatModel, isSelectableModel, memoryForReplacement, modelsForChoice} from './lab/table-agents.js';
+import {commonModelChoice, decideTableTurn, hasSeatMemory, isExternalModel, isModelId, isRandomSeatModel, isSelectableModel, memoryForReplacement, modelForNewHand, modelsForChoice} from './lab/table-agents.js';
 
 const BOT_NAMES = ['솔', '달', '별', '구름', '바다'];
 const validSeat = seat => Number.isInteger(seat) && seat >= 0 && seat < BOT_NAMES.length;
@@ -66,7 +66,7 @@ export class HostSession {
     else this.players[this.hostSeat] = this.#player('host', hostName, false);
     this.rules = validateRules(rules);
     this.botModels = validateBotModels(botModels === undefined ? modelsForChoice(modelChoice) : botModels);
-    this.modelChoice = modelChoice;
+    this.modelChoice = botModels === undefined ? modelForNewHand(modelChoice) : modelChoice;
     this.#roundLimit = validateRoundLimit(roundLimit);
     this.connections = new Map();
     this.revision = 0;
@@ -428,12 +428,13 @@ export class HostSession {
 
   setBotModels(models) {
     if (this.round) throw new Error('AI 모델은 대기실에서 변경할 수 있습니다.');
-    this.botModels = validateBotModels(models, isSelectableModel);
-    this.modelChoice = commonModelChoice(models);
+    this.botModels = validateBotModels(Array.isArray(models) ? models.map(modelForNewHand) : models, isSelectableModel);
+    this.modelChoice = commonModelChoice(this.botModels);
     this.revision++;
   }
 
   setModelChoice(choice) {
+    choice = modelForNewHand(choice);
     if (choice === this.modelChoice && this.botModels.every(id => matchesModelChoice(id, choice))) return;
     this.setBotModels(modelsForChoice(choice));
     this.modelChoice = choice;
@@ -442,12 +443,16 @@ export class HostSession {
   // Call before offering a new hand. An outstanding offer retains its signed lineup.
   prepareSelectableModels() {
     if (this.round && this.round.phase !== 'result') return false;
-    const choice = isSelectableModel(this.modelChoice) ? this.modelChoice : 'random';
-    const needsModels = !this.botModels.every(id => matchesModelChoice(id, choice));
-    if (this.modelChoice === choice && !needsModels) return false;
+    const preferred = modelForNewHand(this.modelChoice);
+    const choice = isSelectableModel(preferred) ? preferred : 'random';
+    const next = this.botModels.map(modelForNewHand);
+    const needsModels = !next.every(id => matchesModelChoice(id, choice));
+    if (this.modelChoice === choice && !needsModels && next.every((id, seat) => id === this.botModels[seat])) return false;
     if (needsModels) {
       const replacements = modelsForChoice(choice);
-      this.botModels = this.botModels.map((id, seat) => matchesModelChoice(id, choice) ? id : replacements[seat]);
+      this.botModels = next.map((id, seat) => matchesModelChoice(id, choice) ? id : replacements[seat]);
+    } else {
+      this.botModels = next;
     }
     this.modelChoice = choice;
     this.revision++;

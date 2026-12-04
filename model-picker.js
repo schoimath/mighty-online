@@ -1,6 +1,6 @@
-import {commonModelChoice, modelInfo, MODEL_CATALOG} from './lab/table-agents.js';
+import {commonModelChoice, modelForNewHand, modelInfo, MODEL_CATALOG} from './lab/table-agents.js';
 
-const choices = [{id:'random', label:'랜덤', description:'자리마다 아스트라 v4와 Opus v4 중 하나를 무작위로 배정합니다.'}, ...MODEL_CATALOG];
+const choices = [{id:'random', label:'랜덤', description:'자리마다 아스트라 v4.1과 Opus v4 중 하나를 무작위로 배정합니다.'}, ...MODEL_CATALOG];
 const escape = value => String(value ?? '').replace(/[&<>"']/g,
   char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
 
@@ -9,7 +9,7 @@ export function modelLabel(id) {
 }
 
 function modelField(current, editable, rowClass) {
-  const choice = choices.find(({id}) => id === current) ?? choices[0];
+  const choice = choices.find(({id}) => id === modelForNewHand(current)) ?? choices[0];
   if (!editable) return '<div class="' + rowClass + '"><strong>전체 AI 모델</strong><span>' + escape(choice.label) + '</span></div>';
   const options = choices.map(({id, label, description}) => '<option value="' + escape(id) + '" title="' + escape(description) + '"' +
     (id === choice.id ? ' selected' : '') + '>' + escape(label) + '</option>').join('');

@@ -1,5 +1,5 @@
 import {HostSession} from '../../../session.js';
-import {isModelId, isSelectableModel} from '../../../lab/table-agents.js';
+import {isModelId, isSelectableModel, modelForNewHand} from '../../../lab/table-agents.js';
 import {normalizeGameSpeed} from '../../../table-timing.js';
 import {beginOffer, acknowledgeOffer, advanceDeals, offerFor, controlNext} from './deals.js';
 
@@ -49,7 +49,7 @@ function open(input,actor,accountId,now) {
   check(accountId,'빈 공개 테이블을 열려면 로그인해 주세요.',401);
   const p = input.preferences ?? {};
   const name = input.name.trim();
-  const choice = p.modelChoice ?? 'random';
+  const choice = modelForNewHand(p.modelChoice ?? 'random');
   const modelChoice = isModelId(choice) && !isSelectableModel(choice) ? 'random' : choice;
   const session = new HostSession(name,p.rules,undefined,p.roundLimit === undefined ? 10 : p.roundLimit,
     {publicRoom:true,hostSpectator:true,pace:p.pace,modelChoice});

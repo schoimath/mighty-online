@@ -1,10 +1,10 @@
-import agents, {factories} from '../agent-kit/registry.js?v=1.2.20261204221017';
-import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.2.20261204221017';
-import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.2.20261204221017';
-import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.2.20261204221017';
-import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.2.20261204221017';
+import agents, {factories} from '../agent-kit/registry.js?v=1.2.20261204225423';
+import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.2.20261204225423';
+import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.2.20261204225423';
+import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.2.20261204225423';
+import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.2.20261204225423';
 import {rngFor} from './game.js';
-import {contractSearchAction} from './contract-search.js?v=1.2.20261204221017';
+import {contractSearchAction} from './contract-search.js?v=1.2.20261204225423';
 import {replayBalancedMemory, balancedTurn} from './table-memory.js';
 
 // Existing hand manifests keep the model that was assigned at the deal.
@@ -14,15 +14,18 @@ const knownModels = [
 ];
 export const MODEL_CATALOG = [];
 const registered = new Map();
+// Retain the original factory for signed hands. Upgrade only when choosing
+// a lineup for a new hand, before any participant approves its manifest.
+export const modelForNewHand = id => id === 'astra_62_v4' ? 'astra_62_v4_1' : id;
 for (const agent of agents) {
   const {id, label, description} = checkAgent(agent);
   if (knownModels.some(model => model.id === id)) throw new Error('중복된 AI 모델 ID: ' + id);
   registered.set(id, agent);
   const model = {id, label, description};
   knownModels.push(model);
-  if (id !== 'heuristic') MODEL_CATALOG.push(model);
+  if (id !== 'heuristic' && modelForNewHand(id) === id) MODEL_CATALOG.push(model);
 }
-const randomModelIds = ['astra_62_v4', 'claude_opus55_v4'].filter(id => registered.has(id));
+const randomModelIds = ['astra_62_v4_1', 'claude_opus55_v4'].filter(id => registered.has(id));
 export const DEFAULT_MODEL = MODEL_CATALOG[0]?.id ?? 'heuristic';
 export const modelInfo = id => knownModels.find(model => model.id === id);
 export const isModelId = id => Boolean(modelInfo(id));
@@ -37,12 +40,13 @@ export function randomSeatModels(random = Math.random) {
 }
 
 export function commonModelChoice(models) {
-  const first = models?.[0];
+  const first = modelForNewHand(models?.[0]);
   return Array.isArray(models) && models.length === 5 && isSelectableModel(first) &&
-    Array.from(models).every(id => id === first) ? first : 'random';
+    Array.from(models).every(id => modelForNewHand(id) === first) ? first : 'random';
 }
 
 export function modelsForChoice(choice) {
+  choice = modelForNewHand(choice);
   if (choice === 'random') return randomSeatModels();
   if (!isSelectableModel(choice)) throw new Error('전체 AI 모델을 확인해 주세요.');
   return Array(5).fill(choice);
