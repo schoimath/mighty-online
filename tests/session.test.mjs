@@ -313,7 +313,7 @@ test('a replacement finishes for the original member, then keeps a separate scor
   assert.deepEqual([byId(botId).total,byId(botId).lastDelta],[botPay,botPay]);
   room.returnToRoom();
   assert.equal(byId(botId).seat,null);
-  room.setBotModels(Array(5).fill(astra));
+  assert.throws(() => room.setBotModels(Array(5).fill(astra)), /새 경기/);
   room.start();
   assert.equal(room.players[1].memberId,botId);
   assert.equal(byId(botId).total,botPay);

@@ -40,7 +40,7 @@ export function chipManifest(plan, room, host, accounts) {
   if (new Set(humans).size !== humans.length) throw new Error('한 계정은 한 자리에서만 참가할 수 있습니다.');
   return {handId:crypto.randomUUID(), room, host, seats, names:plan.seats.map(p => p.name),
     models:plan.models, rules:plan.rules, firstSeat:plan.firstSeat, ...(pace === 'normal' ? {} : {pace}),
-    ...(plan.series ? {series:plan.series} : {}), rankedAI:1};
+    ...(plan.series ? {series:plan.series} : {}), rankedAI:1, ...(plan.series ? {seriesRoster:1} : {})};
 }
 
 export function offeredSeat(snapshot, spec, room, userId) {
@@ -54,6 +54,7 @@ export function offeredSeat(snapshot, spec, room, userId) {
   // The original manifest must reach the server unchanged for consent.
   if (spec.autoPlay !== undefined && typeof spec.autoPlay !== 'boolean') return -1;
   if (spec.rankedAI !== undefined && spec.rankedAI !== 1) return -1;
+  if (spec.seriesRoster !== undefined && (spec.seriesRoster !== 1 || spec.rankedAI !== 1 || !spec.series)) return -1;
   const seat = snapshot.spectator ? snapshot.reservation?.seat : snapshot.seat;
   if (!Number.isInteger(seat) || seat < 0 || seat > 4 || spec.seats[seat] !== userId) return -1;
   const next = snapshot.nextDeal;

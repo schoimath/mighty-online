@@ -1174,7 +1174,8 @@ function drawRoom() {
       publish();
     };
     if (focus?.name === 'pace') pacePicker.focus({preventScroll:true});
-    room.querySelector('[name="modelChoice"]').onchange = event => {
+    const modelPicker = room.querySelector('[name="modelChoice"]');
+    if (modelPicker) modelPicker.onchange = event => {
       const modelChoice = event.target.value;
       if (mode === 'public') return savePublicSetting('modelChoice',modelChoice);
       authority.setModelChoice(modelChoice);
@@ -1620,13 +1621,13 @@ function openPracticeSetup() {
   const canSetLimit = !replay || board.complete;
   modal('연습 게임 설정', '<form id="practice-setup">' +
     (canSetLimit ? seriesPicker(board?.roundLimit) : seriesSummary(board)) +
-    paceSetting(replay ? authority.pace : roomPreferences().pace) + modelSettings(replay ? authority.modelChoice : undefined) +
+    paceSetting(replay ? authority.pace : roomPreferences().pace) + modelSettings(replay ? authority.modelChoice : undefined,canSetLimit) +
     ruleEditor(replay ? activeRules() : DEFAULT_RULES) +
     '<button type="submit" class="primary-button form-submit" id="start-practice">연습 시작</button></form>');
   $('practice-setup').onsubmit = event => {
     event.preventDefault();
     const rules = readRules(event.currentTarget);
-    const modelChoice = event.currentTarget.elements.modelChoice.value;
+    const modelChoice = event.currentTarget.elements.modelChoice?.value ?? authority?.modelChoice;
     const pace = normalizeGameSpeed(event.currentTarget.elements.pace.value);
     rememberRoom({pace});
     if (replay) {

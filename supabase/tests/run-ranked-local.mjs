@@ -6,6 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {readFile,readdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {chipManifest} from '../../chip-play.js';
 import {operateHand} from '../functions/chip-hand/hand.js';
 import {repository} from '../functions/chip-hand/handler.js';
 const module=await import(process.argv[2]?pathToFileURL(resolve(process.argv[2])).href:'@electric-sql/pglite');
@@ -14,7 +15,8 @@ const db=new PGlite(),files=new URL('../migrations/',import.meta.url);
 const names=await readdir(files);
 const astr='astra_62_v4_1',opus='claude_opus55_v4';
 const scopes=['chip_wallets','settlement_chip_recovery','hand_seat_balances','public_community_board',
-  'public_chip_leaderboard','virtual_leaderboard_profiles','rename_leaderboard_profiles','limit_chip_leaderboard_to_top_20','personal_chip_rank'];
+  'public_chip_leaderboard','virtual_leaderboard_profiles','rename_leaderboard_profiles','limit_chip_leaderboard_to_top_20','personal_chip_rank',
+  'room_chat_archive','chip_room_handoff','room_directory_slots'];
 const sql=(q,params=[])=>db.query(q,params);
 const one=async(q,p)=>(await sql(q,p)).rows[0].v;
 const msql=async name=>db.exec(await readFile(new URL(name,files),'utf8'));
@@ -27,11 +29,13 @@ try {
   for(const suffix of scopes)await msql(names.find(f=>f.endsWith('_'+suffix+'.sql')));
   const before=await one('select jsonb_object_agg(nickname,balance) v from mighty_private.virtual_leaderboard_profiles');
   assert.equal(Object.keys(before).length,20);
-  const migration=names.filter(f=>/ranked_ai.*\.sql$/.test(f));assert.equal(migration.length,1,'Expected the ranked AI migration');
-  await msql(migration[0]);
+  await msql('20261204140542_ranked_ai_players.sql');
+  const seriesMigration=names.filter(f=>f>'20261204140542_ranked_ai_players.sql' && /series|roster/.test(f));
+  for(const file of seriesMigration.sort())await msql(file);
   assert.deepEqual(await one('select jsonb_object_agg(nickname,balance) v from mighty_private.virtual_leaderboard_profiles'),before);
   if(!process.argv.includes('--engine-only')){
-    for(const test of ['chips','public_chip_leaderboard','personal_chip_rank','chip_leaderboard_top_20','ranked_ai_players']){
+    for(const test of ['chips','public_chip_leaderboard','personal_chip_rank','chip_leaderboard_top_20','ranked_ai_players',
+        ...(seriesMigration.length?['series_ai_roster']:[])]){
       await db.exec(await readFile(new URL(test+'.sql',import.meta.url),'utf8'));
       console.log('PASS',test);
     }
@@ -89,4 +93,52 @@ try {
   }
   console.log('PASS production Edge + PostgreSQL deal, participant leave, 4 named bots and one settlement per owner',
     JSON.stringify({models:spec.models,names:first.names,delta,before:first.seatBalances,after:beforeRetry}));
+  if(seriesMigration.length){
+    // Exercise a full ten-hand competition via the shipped browser-generated manifest,
+    // both actual production policies, Edge handler and SQL. The previous single-hand
+    // case remains an independent check of pre-series signed approvals.
+    const room='EGSER1', archive=randomUUID(), proof='a'.repeat(64), members=new Map([[null,host]]);
+    const plan={pace:'fast',seats:[{id:null,name:'검증',bot:false},...['달','별','구름','바다'].map((n,i)=>({id:i+1,name:'AI '+n,bot:true}))],
+      models:[astr,astr,opus,astr,opus],firstSeat:0};
+    let roster,previousBalances,duplicates=0;
+    const opened=await db.transaction(async t=>{
+      await t.query("select set_config('request.jwt.claim.sub',$1,true)",[host]);
+      return (await t.query('select public.mighty_directory_open($1,$2,$3,null,$4,$4) v',[archive,proof,room,'검증'])).rows[0].v;
+    });
+    assert.ok(opened.claimed);
+    for(let n=1;n<=10;n++){
+      const offer=chipManifest({...plan,series:{roundNumber:n,roundLimit:10}},room,host,members);
+      assert.equal(offer.seriesRoster,1);
+      await db.transaction(async t=>{
+        await t.query("select set_config('request.jwt.claim.sub',$1,true)",[host]);
+        await t.query('select public.mighty_directory_refresh($1,$2,1,$3::jsonb)',
+          [archive,proof,JSON.stringify({phase:'waiting',hostName:'검증',humanCount:1,spectatorCount:0,reservationCount:0,
+            seats:['검증',null,null,null,null],roundNumber:n,roundLimit:10})]);
+        await t.query('select public.mighty_room_chat_link_hand($1,$2,1,$3)',[archive,proof,offer.handId]);
+      });
+      const req=(op,who,extra={})=>operateHand({...offer,...extra,op},who,api,now);
+      await req('ready',host);const initial=await req('start',host);
+      assert.equal(initial.seriesRoster,1); assert.deepEqual(initial.series,offer.series);
+      assert.equal(initial.rankedBots.filter(Boolean).length,4);
+      roster??=initial.rankedBots;
+      assert.deepEqual(initial.rankedBots,roster);
+      if(previousBalances)assert.deepEqual(initial.seatBalances,previousBalances);
+      // Hand over the human seat and let it finish. A retry may not add a ledger row.
+      await req('leave',host,{finishIfAlone:true});
+      let done=false;
+      for(let steps=0;!done&&steps<180;steps++){now+=30_000;done=(await req('tick',null)).settled;}
+      assert.ok(done,'full game did not complete');
+      const receipt=await req('view',host), finalHand=await api.read(offer.handId);
+      assert.deepEqual(receipt.rankedBots,roster);
+      const result=finalHand.state.gameRecord.result;assert.equal(finalHand.state.gameRecord.complete,true);
+      assert.deepEqual(receipt.seatBalances,initial.seatBalances.map((v,i)=>v+result.deltas[i]));
+      await req('tick',null);duplicates++;
+      for(let i=1;i<5;i++)assert.equal(finalHand.state.gameRecord.seats[i].nickname,roster[i].nickname);
+      previousBalances=receipt.seatBalances;
+    }
+    assert.equal(await one('select count(*)::int v from mighty_private.ranked_ai_entries e join mighty_private.hands h on h.id=e.hand_id where h.room=$1',[room]),40);
+    assert.equal(await one('select count(*)::int v from mighty_private.ranked_ai_series where room_id=$1',[archive]),0);
+    console.log('PASS full 10-round competition with production browser offers, Edge, PostgreSQL and fixed named lineup',
+      JSON.stringify({games:10,recordedAIResults:40,settlementRetries:duplicates,roster:roster.map(p=>p?.nickname??null)}));
+  }
 } catch(e){console.error(e.message,e.where??'',e.detail??'',e.code??'');process.exitCode=1;} finally {await db.close();}

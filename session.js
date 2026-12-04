@@ -42,6 +42,7 @@ export class HostSession {
   #members = new Map();
   #roundMembers = null;
   #completedRounds = 0;
+  #modelsLocked = false;
   #roundLimit;
   #lastSettlement = new Map();
   #botMemory = Array(5).fill(null);
@@ -108,7 +109,7 @@ export class HostSession {
       observerMembers:[...this.#observerMembers], queue:this.#queue, departing:[...this.#departingGuests],
       swaps:this.#swaps, nextGuest:this.#nextGuest, botIds:this.#botIds, nextBot:this.#nextBot,
       members:[...this.#members], roundMembers:this.#roundMembers, dealtPlayers:this.#dealtPlayers,
-      completedRounds:this.#completedRounds, lastSettlement:[...this.#lastSettlement], nextBidder:this.#nextBidder,
+      completedRounds:this.#completedRounds, modelsLocked:this.#modelsLocked, lastSettlement:[...this.#lastSettlement], nextBidder:this.#nextBidder,
       chipHandId:this.chipHandId, chipRevision:this.#chipRevision, round});
   }
 
@@ -141,6 +142,7 @@ export class HostSession {
     session.#roundMembers = state.roundMembers;
     session.#dealtPlayers = state.dealtPlayers;
     session.#completedRounds = state.completedRounds;
+    session.#modelsLocked = state.modelsLocked === true;
     session.#lastSettlement = new Map(state.lastSettlement);
     session.#nextBidder = state.nextBidder;
     session.chipHandId = state.chipHandId;
@@ -427,6 +429,7 @@ export class HostSession {
   }
 
   setBotModels(models) {
+    if (this.#modelsLocked) throw new Error('AI 모델은 새 경기 시작 전 대기실에서 변경할 수 있습니다.');
     if (this.round) throw new Error('AI 모델은 대기실에서 변경할 수 있습니다.');
     this.botModels = validateBotModels(Array.isArray(models) ? models.map(modelForNewHand) : models, isSelectableModel);
     this.modelChoice = commonModelChoice(this.botModels);
@@ -434,6 +437,10 @@ export class HostSession {
   }
 
   setModelChoice(choice) {
+    if (this.#modelsLocked) {
+      if (choice === this.modelChoice) return;
+      throw new Error('AI 모델은 새 경기 시작 전 대기실에서 변경할 수 있습니다.');
+    }
     choice = modelForNewHand(choice);
     if (choice === this.modelChoice && this.botModels.every(id => matchesModelChoice(id, choice))) return;
     this.setBotModels(modelsForChoice(choice));
@@ -442,7 +449,7 @@ export class HostSession {
 
   // Call before offering a new hand. An outstanding offer retains its signed lineup.
   prepareSelectableModels() {
-    if (this.round && this.round.phase !== 'result') return false;
+    if (this.#modelsLocked || (this.round && this.round.phase !== 'result')) return false;
     const preferred = modelForNewHand(this.modelChoice);
     const choice = isSelectableModel(preferred) ? preferred : 'random';
     const next = this.botModels.map(modelForNewHand);
@@ -506,6 +513,7 @@ export class HostSession {
   start() {
     const {firstSeat} = this.plannedTable();
     this.#deal(createGame({firstSeat, rules:this.rules}));
+    this.#modelsLocked = true;
   }
 
   #deal(round) {
@@ -535,6 +543,10 @@ export class HostSession {
     if (reply.publicGame?.seat !== -1 || !reply.handId) throw new Error('서버의 공개 테이블 정보를 확인해 주세요.');
     this.chipHandId = reply.handId;
     this.#chipRevision = -1;
+    if (reply.seriesRoster === 1) {
+      this.botModels = validateBotModels(reply.models);
+      this.#modelsLocked = true;
+    }
     this.#deal(reply.publicGame);
     this.syncChipHand(reply);
   }
@@ -587,9 +599,10 @@ export class HostSession {
     this.#chipRevision = -1;
     this.#dealtPlayers = null;
     this.players = this.players.map(p => p?.bot ? null : p);
-    this.prepareSelectableModels();
     if (this.#complete) {
       this.#completedRounds = 0;
+      this.#modelsLocked = false;
+      if (this.modelChoice === 'random') this.botModels = modelsForChoice('random');
       this.#lastSettlement.clear();
       this.#members.clear();
       for (const player of this.players) {
@@ -597,6 +610,7 @@ export class HostSession {
       }
       this.#nextBidder = {seat:0, memberId:null};
     }
+    this.prepareSelectableModels();
     this.#updateReservations();
     this.revision++;
   }
@@ -837,7 +851,8 @@ export class HostSession {
       } : {}),
       publicRoom:this.publicRoom, spectator, spectators, reservation:positions.get(id) ?? null, supportsReservedExit:true,
       supportsOpenSeatChoice:this.publicRoom,
-      rules: {...this.rules}, pace:this.pace, autoPlay:true, botModels: [...this.botModels], modelChoice:this.modelChoice, players: roster.map(p => p && {...p}),
+      rules: {...this.rules}, pace:this.pace, autoPlay:true, botModels: [...this.botModels], modelChoice:this.modelChoice,
+      modelsLocked:this.#modelsLocked, players: roster.map(p => p && {...p}),
       scoreboard: this.#scoreboard(), game};
   }
 }

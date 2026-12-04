@@ -23,7 +23,7 @@ export function modelSettings(current = 'random', editable = true) {
 export function roomModelOption(snapshot, editable) {
   if (!editable && !snapshot.botModels) return '';
   const current = snapshot.modelChoice ?? commonModelChoice(snapshot.botModels);
-  return modelField(current, editable, 'room-game-option');
+  return modelField(current, editable && !snapshot.modelsLocked, 'room-game-option');
 }
 
 export function modelSummary(snapshot) {
