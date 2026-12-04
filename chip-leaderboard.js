@@ -22,7 +22,7 @@ export function setupChipLeaderboard(section, client) {
       }
       const nickname = document.createElement('th');
       nickname.scope = 'row';
-      nickname.textContent = member.nickname;
+      nickname.textContent = member.isVirtual === true ? 'AI ' + member.nickname : member.nickname;
       row.append(nickname);
       row.insertCell().textContent = number.format(BigInt(member.balance));
       rows.append(row);

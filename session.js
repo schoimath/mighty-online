@@ -539,6 +539,23 @@ export class HostSession {
     this.syncChipHand(reply);
   }
 
+  #adoptRankedPlayers(reply) {
+    if (!this.#roundMembers || !Array.isArray(reply.rankedBots)) return;
+    for (let seat = 0; seat < 5; seat++) {
+      const p = reply.rankedBots[seat];
+      if (!p || !reply.bots?.[seat] || typeof p.nickname !== 'string' || !p.nickname.trim() || p.nickname.length > 16 ||
+          p.model !== reply.models?.[seat] || !this.#members.get(this.#roundMembers[seat])?.bot) continue;
+      // A named player can return at another seat. Never give the next AI at
+      // this seat the former player's running score, or a substitute its human's score.
+      const memberId = 'ranked-ai:' + p.nickname;
+      if (this.#roundMembers[seat] === memberId) continue;
+      const player = {...this.#player(memberId, 'AI ' + p.nickname, true), modelId:p.model};
+      this.players[seat] = player;
+      this.#dealtPlayers[seat] = player;
+      this.#roundMembers[seat] = memberId;
+    }
+  }
+
   syncChipHand(reply) {
     if (reply.handId !== this.chipHandId || reply.revision < this.#chipRevision || reply.publicGame?.seat !== -1) return false;
     // A read after the reveal expires releases the cards without a second game action.
@@ -550,6 +567,7 @@ export class HostSession {
       this.pace = normalizeGameSpeed(reply.pace);
     }
     this.round = reply.publicGame;
+    this.#adoptRankedPlayers(reply);
     for (let seat = 0; seat < 5; seat++) {
       if (reply.bots[seat] && this.players[seat] && !this.players[seat].bot) {
         const id = seat === this.hostSeat ? null : Array.from(this.connections).find(([, n]) => n === seat)?.[0];
@@ -805,7 +823,10 @@ export class HostSession {
     }
     const positions = new Map(this.#queue.map(({id, seat}, i) => [id, {position:i + 1, seat}]));
     const spectators = Array.from(this.#observers, ([id, name]) => ({name, position:null, seat:null, ...positions.get(id)}));
-    const roster = game?.result && this.#dealtPlayers ? this.#dealtPlayers : this.players;
+    // Waiting chairs advertise space for people. A restored checkpoint may
+    // still contain provisional bots, and these never count as joined members.
+    const roster = !game ? this.players.map(p => p?.bot ? null : p) :
+      game.result && this.#dealtPlayers ? this.#dealtPlayers : this.players;
     const deadline = revealing ? null : this.#practiceDeadline;
     return {revision: this.revision, chipHandId:this.chipHandId, chipRevision:this.#chipRevision, seat, hostSeat: this.hostSeat, swap: swap ? {...swap} : null,
       ...(!this.chipHandId && game ? {

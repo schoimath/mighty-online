@@ -35,10 +35,12 @@ function manifestOf(request) {
   check(request.autoPlay === undefined || typeof request.autoPlay === 'boolean', '10초 자동진행 설정을 확인해 주세요.');
   const series = handSeries(request.series?.roundNumber, request.series?.roundLimit);
   check(request.series === undefined || series, '경기 판수를 확인해 주세요.');
+  check(request.rankedAI === undefined || request.rankedAI === 1, 'AI 선수 참가 방식을 확인해 주세요.');
   // Keep default settings out of the hash so existing signed-off tables can start.
   return {host:host.toLowerCase(), room, seats:normalized, names:names.map(n => n.trim()),
     models, rules:validateRules(request.rules), firstSeat, ...(pace === 'normal' ? {} : {pace}),
-    ...(request.autoPlay === false ? {autoPlay:false} : {}), ...(series ? {series} : {})};
+    ...(request.autoPlay === false ? {autoPlay:false} : {}), ...(series ? {series} : {}),
+    ...(request.rankedAI === 1 ? {rankedAI:1} : {})};
 }
 
 async function hashManifest(spec) {
@@ -100,6 +102,7 @@ function scheduleTurn(state, now, botTime = now, previousSeat) {
 
 function createState(spec, manifest, now) {
   const state = {manifest, names:spec.names, models:spec.models, firstSeat:spec.firstSeat, pace:normalizeGameSpeed(spec.pace), autoPlay:true,
+    ...(spec.rankedAI === 1 ? {rankedAI:1} : {}),
     ...(spec.series ? {series:spec.series} : {}),
     round:createGame({firstSeat:spec.firstSeat, rules:spec.rules}), bots:spec.seats.map(id => id === null),
     thinkingTime:spec.seats.map(id => id ? THINKING_TIME_MS : 0),
@@ -110,7 +113,18 @@ function createState(spec, manifest, now) {
   return state;
 }
 
+// Only the DB assignment belongs to a ranked player. A substitute AI still
+// plays on the original member's account and must not impersonate a profile.
+function rankedAt(row, seat) {
+  const p = row.rankedBots?.[seat];
+  return row.state.rankedAI === 1 && row.seats[seat] === null && row.state.bots[seat] && p &&
+    p.model === row.state.models[seat] && typeof p.nickname === 'string' && p.nickname.trim() && p.nickname.length <= 16
+    ? {nickname:p.nickname, model:p.model} : null;
+}
+
 function nameAt(row, seat) {
+  const profile = rankedAt(row, seat);
+  if (profile) return 'AI ' + profile.nickname;
   return row.seats[seat] && row.state.bots[seat] && !row.state.round.result
     ? SUBSTITUTE_NAMES[seat] : row.state.names[seat];
 }
@@ -151,9 +165,11 @@ function present(row, id, now) {
     const left = state.thinkingTime[i];
     return i === round.turn && deadline !== null ? Math.max(0, Math.min(left, deadline - HUMAN_TURN_MS - now)) : left;
   });
+  const rankedBots = row.seats.map((_, i) => rankedAt(row, i));
   const seatBalances = row.seats.map((account, i) =>
-    account && (!state.bots[i] || row.settled) && Number.isSafeInteger(row.seatBalances?.[i]) ? row.seatBalances[i] : null);
+    (rankedBots[i] || (account && (!state.bots[i] || row.settled))) && Number.isSafeInteger(row.seatBalances?.[i]) ? row.seatBalances[i] : null);
   return {handId:row.hand, room:row.room, revision:row.revision, seat, game, bots:state.bots,
+    ...(rankedBots.some(Boolean) ? {rankedBots} : {}),
     ...(state.series ? {series:state.series} : {}),
     names:state.names.map((_, i) => nameAt(row, i)), seatBalances, models:state.models, firstSeat:round.firstSeat ?? state.firstSeat, pace:normalizeGameSpeed(state.pace),
     autoPlay:true, dueAt:revealing ? hold : deadline ?? state.dueAt, turnDeadline:deadline, serverNow:now, lastTimedAction:state.lastTimedAction ?? null,

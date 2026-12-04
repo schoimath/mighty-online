@@ -1078,7 +1078,8 @@ function cancelSwap() {
 }
 function drawRoom() {
   const host = mode === 'host' || (mode === 'public' && snapshot.isHost);
-  const occupied = snapshot.players.filter(Boolean).length;
+  const waitingPlayers = snapshot.players.map(p => p?.bot ? null : p);
+  const occupied = waitingPlayers.filter(Boolean).length;
   const room = $('room');
   const canWatch = snapshot.publicRoom && !snapshot.spectator;
   const focus = room.contains(document.activeElement) ? document.activeElement : null;
@@ -1086,7 +1087,7 @@ function drawRoom() {
   const canChoose = Number.isInteger(snapshot.hostSeat) && (!snapshot.spectator || snapshot.supportsOpenSeatChoice);
   const hostSeat = snapshot.hostSeat ?? 0;
   const swap = snapshot.swap;
-  const seats = snapshot.players.map((player, index) => {
+  const seats = waitingPlayers.map((player, index) => {
     const mine = index === snapshot.seat;
     const isHostSeat = index === hostSeat;
     const roles = [isHostSeat && '방장', mine && '나'].filter(Boolean).join(' · ');
