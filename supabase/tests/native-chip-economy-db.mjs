@@ -3,7 +3,7 @@
 import {randomUUID} from 'node:crypto';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import {basename,dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -22,6 +22,7 @@ export async function localNativeDB(binaries,pgModule){
   const close=async()=>{
     try{if(primary)await primary.end();}finally{
       if(started)await run(exe('pg_ctl'),['-D',data,'-m','immediate','-w','stop'],{windowsHide:true,timeout:30000});
+      if(dirname(resolve(root))!==resolve(tmpdir())||!/^mighty-economy-test-[a-z0-9]+$/i.test(basename(root)))throw Error('Unexpected temporary database path');
       await rm(root,{recursive:true,force:true,maxRetries:3});
     }
   };

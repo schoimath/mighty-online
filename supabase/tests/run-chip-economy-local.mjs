@@ -14,7 +14,10 @@ const user=async(id=uuid(),confirmed=true)=>{await q("insert into auth.users(id,
 const control=async(u)=>q("select set_config('request.jwt.claim.sub',$1,false)",[u]);
 const verify=async(msg)=>{
   const r=(await q('select * from mighty_private.chip_economy_status()')).rows[0];
-  assert.equal(+r.difference,0,msg);assert.equal(+r.expected_total,+r.account_count*1000);
+  const supply=await val('select mighty_private.chip_issuance_status() v');
+  assert.equal(+supply.difference,0,msg);assert.equal(+supply.baselineDifference,0,msg);
+  assert.equal(+supply.grossIssued - +supply.grossBurned,+supply.netIssued);
+  assert.equal(+r.difference,+supply.extraNetIssued,msg);assert.equal(+r.expected_total,+r.account_count*1000);
   assert.equal(+r.actual_total,+r.human_balance + +r.ranked_ai_balance + +r.shared_ai_balance);
   return r;
 };
@@ -44,14 +47,14 @@ try{
   await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;
     create schema auth;grant usage on schema auth to authenticated,anon,service_role;
     create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,deleted_at timestamptz,
-      raw_user_meta_data jsonb,banned_until timestamptz,created_at timestamptz,last_sign_in_at timestamptz);
+      raw_user_meta_data jsonb,banned_until timestamptz,created_at timestamptz,updated_at timestamptz,last_sign_in_at timestamptz);
     create table auth.sessions(id uuid primary key,user_id uuid,created_at timestamptz,not_after timestamptz);
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
     create function auth.jwt() returns jsonb language sql stable as $$ select current_setting('request.jwt.claims',true)::jsonb $$;`);
   for(const n of ['chip_wallets','local_admin_reports','admin_chip_adjustments','settlement_chip_recovery','hand_seat_balances',
     'public_community_board','public_chip_leaderboard','virtual_leaderboard_profiles','rename_leaderboard_profiles',
     'limit_chip_leaderboard_to_top_20','personal_chip_rank','room_chat_archive','chip_room_handoff','room_directory_slots',
-    'ranked_ai_players','series_ai_rosters','wide_misdeal_settlement'])await migration(n);
+    'ranked_ai_players','series_ai_rosters','wide_misdeal_settlement','reserve_ai_nicknames'])await migration(n);
   const host=await user(); admin=await user();session=uuid();
   await q('insert into auth.sessions(id,user_id,created_at) values($1,$2,now())',[session,admin]);
   await q("insert into mighty_private.admin_installations values($1,sha256(convert_to($2,'UTF8')))",[admin,key]);
@@ -61,6 +64,7 @@ try{
   const pending=await start(host),priorWallets=await snapshot(),order=await roster();
   const pendingState=await val('select to_jsonb(h) v from mighty_private.hands h where id=$1',[pending.id]);
   await migration('closed_chip_economy');
+  await migration('chip_issuance_ledger');
   assert.deepEqual(await snapshot(),priorWallets);assert.deepEqual(await roster(),order);
   assert.deepEqual(await val('select to_jsonb(h) v from mighty_private.hands h where id=$1',[pending.id]),pendingState);
   assert.equal(await amount('opening'),'1000');assert.equal(await amount('prior_unranked_settlement'),'-110');
@@ -99,6 +103,13 @@ try{
   await q('update auth.users set email_confirmed_at=null where id=$1',[host]);await verify('unconfirmed');
   await q('update auth.users set email_confirmed_at=now() where id=$1',[host]);await verify('reconfirmed');
   await q('delete from auth.users where id=$1',[host]);assert.equal(+(await verify('hard deletion')).account_count,23);
+  const mint=uuid(),burn=uuid();
+  await q("select mighty_private.post_chip_issuance($1,90,'board issuance')",[mint]);
+  await q("select mighty_private.post_chip_issuance($1,90,'board issuance')",[mint]);
+  await adjustment(fresh,90);assert.equal(+(await verify('mint from board, then transfer to human')).difference,90);
+  await q("select mighty_private.post_chip_issuance($1,-35,'board retirement')",[burn]);
+  assert.equal(+(await verify('explicit burn')).difference,55);
+  await assert.rejects(q("select mighty_private.post_chip_issuance($1,91,'board issuance')",[mint]),e=>e.code==='22023');
   for(const role of ['anon','authenticated','service_role'])await assert.rejects(db.transaction(async tx=>{
     await tx.exec('set local role '+role);await tx.query('select * from mighty_private.chip_economy_status()');
   }),e=>e.code==='42501');
@@ -111,6 +122,14 @@ try{
       const receipts=await Promise.all(clients.map(c=>c.query("select public.mighty_admin_adjust($1,13,'simultaneous',$2) v",[fresh,rid])));
       assert.equal(new Set(receipts.map(r=>r.rows[0].v.entryId)).size,1);assert.equal(Number(await balance(fresh)),before+13);
       await verify('five simultaneous admin requests');
+      const mintID=uuid();
+      await Promise.all(clients.map(c=>c.query("select mighty_private.post_chip_issuance($1,17,'board concurrent')",[mintID])));
+      assert.equal(await amount('explicit_issuance',mintID),'17');assert.equal(+(await verify('concurrent issuance')).difference,72);
+      const renameID=uuid(),original=Number(await balance(fresh));
+      await Promise.all(clients.map(c=>c.query("select set_config('request.jwt.claim.sub',$1,false)",[fresh])));
+      await Promise.all(clients.map(c=>c.query("select public.mighty_change_nickname('새호칭','플레이어',$1)",[renameID])));
+      assert.equal(Number(await balance(fresh)),original-100);assert.equal(await amount('member_nickname_change'),'100');
+      await verify('concurrent rename is one transfer and no issuance');
       for(const deletionFirst of [false,true]){
         const hand=await start(fresh),[first,second]=clients;
         const settleSql="select public.chips_update_hand($1,0,$2::jsonb,'[80,-20,-20,-20,-20]'::jsonb)",
@@ -127,7 +146,7 @@ try{
         assert.equal(await amount('settlement',hand.id),deletionFirst?'0':'-80');
         await verify('overlapping settlement + retirement');await q('update auth.users set deleted_at=null where id=$1',[fresh]);await verify('restore after race');
       }
-      console.log('PASS native independent sessions: concurrent identical admin requests and both lock orders for member deletion vs. settlement');
+      console.log('PASS native independent sessions: concurrent admin, issuance and nickname requests; both lock orders for member deletion vs. settlement');
     }finally{await Promise.all(clients.map(c=>c.end()));}
   }
   console.log('PASS opening redistribution, prior unranked hands and retained wallets, rank and active-hand preservation, pool posts, admin retries/rollback, human and AI recovery, ranked/mixed/unranked seats, inactive ownership, private totals');
