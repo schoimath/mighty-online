@@ -2,10 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createReplayVault} from '../replay-vault-client.js';
 import {practiceReviewMarkup} from '../practice-review-ui.js';
-import {publicPlayerLabel, scoreLabel, vaultDetails} from '../replay-vault-ui.js';
+import {hallWinnerNames, publicPlayerLabel, scoreLabel, vaultDetails} from '../replay-vault-ui.js';
 const own='00000000-0000-4000-8000-000000000001', hand='00000000-0000-4000-8000-000000000002';
 const ok=data=>({ok:true,status:200,json:async()=>data});
 const client=()=>({url:'https://example.invalid',publishableKey:'public',state:{user:{id:own}},accessToken:async()=>'test'});
+
+test('the public hall requests one global list and never shows an eleventh entry from a cached service',async()=>{
+  const rows=Array.from({length:15},(_,i)=>({entryId:'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),
+    winners:['같은 선수','AI 달'],score:200-i}));
+  const v=createReplayVault(client(),{fetcher:async(_url,options)=>{
+    assert.equal(options.headers.Authorization,undefined);
+    assert.deepEqual(JSON.parse(options.body),{op:'hall'});
+    return ok({rows,more:true});
+  }});
+  assert.deepEqual((await v.hall()).rows,rows.slice(0,10));
+});
 
 test('bookmark only sends a hand ID; public replay fetch never obtains user credentials',async()=>{
   const a=client(), sent=[];
@@ -58,6 +69,14 @@ test('ranking details support exact chip strings and use the recorded winner nic
   assert.equal(publicPlayerLabel(null),'플레이어');
   assert.equal(publicPlayerLabel('플레이어 5'),'플레이어 5');
   assert.deepEqual(vaultDetails({suit:'N',target:16,role:'declarer',noFriend:true,run:true,points:20,humanCount:1}),['주공','NT 16 공약','노프','런','여당 20점','사람 1 · AI 4']);
+});
+test('public rankings display only the declared winning team and leave individual role details on personal rows',()=>{
+  const game={role:'defender',suit:'S',target:18,nickname:'이전 개인 기록자',names:['패배한 사람','AI 패배'],
+    winners:['가나다','AI min.j','겨울','가나다']};
+  assert.deepEqual(hallWinnerNames(game),['가나다','AI min.j','겨울','가나다']);
+  assert.deepEqual(hallWinnerNames({...game,winners:undefined}),[]);
+  assert.deepEqual(vaultDetails(game,{personal:false}),['♠ 18 공약']);
+  assert.deepEqual(vaultDetails(game),['야당','♠ 18 공약']);
 });
 test('spectators see the human winners only on the final scene; defenders who lose stay anonymous',()=>{
   const r={kind:'official-public',names:['플레이어 1','플레이어 2','플레이어 3','AI 달','AI 솔'],

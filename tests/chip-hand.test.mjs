@@ -14,6 +14,7 @@ const other = 'b11255ac-bd23-4fd4-af36-dddddddddddd';
 const handId = '835d7a38-0db9-4a32-b721-6232d8ca3844';
 const game = {handId, host, room:'TABLE2', seats:[host,guest,null,null,null],
   names:['방장','친구','AI 별','AI 구름','AI 바다'], models:Array(5).fill('heuristic'), firstSeat:0};
+const withSeats = seats => ({...game,seats,names:game.names.map((name,i)=>seats[i]?name.replace(/^AI /,''):name)});
 const at = 1_800_000_000_000;
 
 function table(initialRound) {
@@ -120,7 +121,7 @@ test('verified seats consent to one match specification and receive separate pro
 });
 
 test('successive room hosts keep public projections, immutable wallets and only retire former host seats', async () => {
-  const t = table(), spec = {...game,seats:[host,guest,other,null,null]};
+  const t = table(), spec = withSeats([host,guest,other,null,null]);
   for (const player of spec.seats.filter(Boolean)) await t.call(player,'ready',spec);
   await t.call(host,'start',spec);
   const successor = {term:2,credential:'b'.repeat(64)};
@@ -255,7 +256,7 @@ test('a previously accepted announcement survives a scoring update while new req
 
 test('successive chip misdeals give the first packet and first bid to the latest claimant', async test => {
   const seats = [host,guest,other,crypto.randomUUID(),crypto.randomUUID()];
-  const spec = {...game,seats,series:{roundNumber:4,roundLimit:10}};
+  const spec = {...withSeats(seats),series:{roundNumber:4,roundLimit:10}};
   const t = table(createGame({random:rngFor(348)}));
   for (const id of seats) await t.call(id,'ready',spec);
   await t.call(host,'start',spec);
@@ -450,7 +451,7 @@ test('four actual AI passes award the original suited twenty once and keep the p
 
 test('a chip hand commits burial and friend once and only publishes the finished call', async () => {
   const t = table(), seats = [host,guest,other,crypto.randomUUID(),crypto.randomUUID()];
-  const spec = {...game, seats, models:seats.map(() => 'recurrent_balanced'), rules:{allowFirstFriend:false}};
+  const spec = {...withSeats(seats), models:seats.map(() => 'recurrent_balanced'), rules:{allowFirstFriend:false}};
   for (const id of seats) await t.call(id,'ready',spec);
   await t.call(host,'start',spec);
   await t.call(host,'act',{revision:0, action:{type:'bid',suit:'H',points:14}});
@@ -845,7 +846,7 @@ test('old offers bind their original consent but all new multiplayer hands run t
 test('each player spends only their own reserve across bidding, declaring and playing', async () => {
   const seats = [host,guest,other,crypto.randomUUID(),crypto.randomUUID()];
   for (const combined of [false,true]) {
-    const t = table(), spec = {...game,seats};
+    const t = table(), spec = withSeats(seats);
     for (const id of seats) await t.call(id,'ready',spec);
     await t.call(host,'start',spec);
     const act = (id,action,elapsed) => t.call(id,'act',{revision:t.row().revision,action},at+elapsed);
@@ -901,7 +902,7 @@ test('a paused pre-update hand resumes its remaining overtime once even across r
 });
 
 test('other departures preserve the current deadline and reserve even when only one human remains', async () => {
-  const t = table(), spec = {...game,seats:[host,guest,other,null,null]};
+  const t = table(), spec = withSeats([host,guest,other,null,null]);
   for (const id of [host,guest,other]) await t.call(id,'ready',spec);
   const opening = await t.call(host,'start',spec);
   const stillTimed = await t.call(other,'leave',{},at+20_000);
@@ -918,7 +919,7 @@ test('other departures preserve the current deadline and reserve even when only 
 
 test('an all-pass redeal keeps each reserve within the same scored hand', async () => {
   const seats = [host,guest,other,crypto.randomUUID(),crypto.randomUUID()], t = table();
-  const spec = {...game,seats};
+  const spec = withSeats(seats);
   for (const id of seats) await t.call(id,'ready',spec);
   const opening = await t.call(host,'start',spec);
   let current = opening;
@@ -1018,7 +1019,7 @@ test('multiplayer deadline survives reads, invalid input and pace changes; a rac
 
 test('timeouts make legal choices at every phase without taking seats, exposing cards or declaring a claim', async () => {
   const t = table(), seats = [host,guest,other,crypto.randomUUID(),crypto.randomUUID()];
-  const spec = {...game,seats,models:seats.map(()=>'recurrent_balanced')};
+  const spec = {...withSeats(seats),models:seats.map(()=>'recurrent_balanced')};
   for (const id of seats) await t.call(id,'ready',spec);
   await t.call(host,'start',spec);
   await t.call(host,'act',{revision:0,action:{type:'bid',points:19,suit:'N'}});

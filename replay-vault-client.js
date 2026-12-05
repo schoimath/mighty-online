@@ -43,10 +43,10 @@ export function createReplayVault(client, {fetcher=globalThis.fetch}={}) {
     return r;
   }
   return {
-    hall:async(offset=0)=>{
-      const data=await request({op:'hall',offset});
+    hall:async()=>{
+      const data=await request({op:'hall'});
       if(!Array.isArray(data.rows)) throw new Error('순위를 불러올 수 없어요.');
-      return {rows:data.rows,more:data.more===true};
+      return {rows:data.rows.slice(0,10)};
     },
     mine:async owner=>{
       const data=await request({op:'mine'},owner);

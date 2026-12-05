@@ -8,6 +8,7 @@ import {roundScoringVersion, settlements, TABLE_SCORING_VERSION} from './table-s
 import {HUMAN_TURN_MS, MISDEAL_REVEAL_MS, normalizeGameSpeed, THINKING_TIME_MS} from './table-timing.js';
 import {commonModelChoice, decideTableTurn, hasSeatMemory, isExternalModel, isModelId, isRandomSeatModel, isSelectableModel, memoryForReplacement, modelForNewHand, modelsForChoice} from './lab/table-agents.js';
 
+import {nicknameError} from './nickname.js';
 const BOT_NAMES = ['솔', '달', '별', '구름', '바다'];
 const validSeat = seat => Number.isInteger(seat) && seat >= 0 && seat < BOT_NAMES.length;
 
@@ -206,7 +207,8 @@ export class HostSession {
     if (!this.publicRoom && this.round) return '진행 중인 게임입니다. 다음 판에 참가해 주세요.';
     if (id == null) return '참가자 연결을 확인해 주세요.';
     if (this.connections.has(id)) return '이미 입장한 연결입니다.';
-    if (typeof name !== 'string' || !name.trim() || name.trim().length > 16) return '닉네임은 1~16자로 입력해 주세요.';
+    const invalidName=nicknameError(name);
+    if (invalidName) return invalidName;
     if (!['play','watch','reserve'].includes(intent)) return '참가 방식을 확인해 주세요.';
     if (!this.publicRoom && intent !== 'play') return '공개 테이블에서 관전하거나 자리를 예약할 수 있습니다.';
     if (this.publicRoom) {

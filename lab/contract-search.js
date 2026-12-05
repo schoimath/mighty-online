@@ -1,6 +1,6 @@
 import {applyAction, baselinePlay, botDecision, DECK, getView, mighty, pointsIn, sortHand} from '../engine.js';
 import {selectDiscard} from '../bot-exchange.js';
-import {settlements} from '../table-scoring.js?v=1.2.20261205154757';
+import {settlements} from '../table-scoring.js?v=1.2.20261205162932';
 import {protectPartner} from './partnership-policy.js';
 import {searchAction} from './search-policy.js';
 

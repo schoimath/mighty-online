@@ -1,4 +1,5 @@
 import {accountConfig} from './account-config.js';
+import {nicknameError,reservedNameMessage} from './nickname.js';
 
 const WALLET_TIMEOUT_MS = 8000;
 
@@ -66,6 +67,7 @@ export class AccountClient {
   #listeners = new Set();
   #pendingWallet = null;
   #identityVersion = 0;
+  #renameIntent;
   #recoveryTimer;
   #pendingRecoveryHash = null;
   #recoveryUserId = null;
@@ -139,7 +141,7 @@ export class AccountClient {
   #session(session) {
     const raw = session?.user;
     const user = raw?.email_confirmed_at && raw.email ? {
-      id:raw.id, email:raw.email, nickname:String(raw.user_metadata?.nickname ?? '').trim().slice(0,16) || '플레이어'
+      id:raw.id, email:raw.email, nickname:(typeof raw.user_metadata?.nickname === 'string' && raw.user_metadata.nickname.trim().slice(0,16)) || '플레이어'
     } : null;
     const changed = this.state.user?.id !== user?.id;
     if (changed) {
@@ -214,11 +216,46 @@ export class AccountClient {
     return this.state;
   }
   async signUp(email,password,nickname) {
+    const invalid=nicknameError(nickname);
+    if (invalid) throw new Error(invalid);
     nickname = nickname.trim();
-    if (!nickname || nickname.length > 16) throw new Error('닉네임은 1~16자로 입력해 주세요.');
     const auth = await this.#service();
     const data = unwrap(await auth.signUp({email:email.trim(),password,options:{data:{nickname},emailRedirectTo:this.#redirect}}), 'signup');
     if (data.session) this.#session(data.session);
+  }
+  async changeNickname(name) {
+    const invalid=nicknameError(name);
+    if (invalid) throw new Error(invalid);
+    const auth=await this.#service(), before=this.state.user;
+    if (!before) throw new Error('로그인한 후 변경해 주세요.');
+    const target=name.trim();
+    if (before.nickname===target) throw new Error('현재 닉네임과 같습니다. 칩은 차감되지 않았습니다.');
+    const {session}=unwrap(await auth.getSession());
+    if (session?.user?.id !== before.id) throw new Error('계정이 변경되었습니다.');
+    const key=JSON.stringify([before.id,before.nickname,target]);
+    if(this.#renameIntent?.key!==key) this.#renameIntent={key,id:crypto.randomUUID()};
+    let response;
+    try {
+      response=await this.#fetch(this.url+'/rest/v1/rpc/mighty_change_nickname',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(15000),
+        headers:{apikey:this.publishableKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
+        body:JSON.stringify({p_nickname:target,p_expected_nickname:before.nickname,p_request_id:this.#renameIntent.id})});
+    } catch {
+      throw new Error('닉네임 변경 결과를 확인하지 못했습니다. 같은 이름으로 다시 시도해 주세요.');
+    }
+    const result=await response.json().catch(()=>({}));
+    if (!response.ok) {
+      const message={insufficient_chips:'닉네임 변경에는 100칩이 필요합니다. 보유 칩이 부족합니다.',
+        same_nickname:'현재 닉네임과 같습니다. 칩은 차감되지 않았습니다.',
+        'nickname prefix AI is reserved':reservedNameMessage,invalid_nickname:'닉네임은 1~16자로 입력해 주세요.',
+        nickname_changed:'다른 곳에서 닉네임이 변경되었습니다. 새로고침 후 다시 시도해 주세요.'};
+      throw new Error(message[result.message] || '닉네임 변경 결과를 확인하지 못했습니다. 같은 이름으로 다시 시도해 주세요.');
+    }
+    if (this.state.user?.id !== before.id) throw new Error('계정이 변경되었습니다.');
+    if (typeof result.nickname!=='string' || !Number.isSafeInteger(result.balance)) throw new Error('닉네임 변경 결과를 확인하지 못했습니다.');
+    this.#set({user:{...before,nickname:result.nickname},balance:result.balance});
+    // Fetch new metadata into the SDK session cache across tabs without changing account identity.
+    void auth.refreshSession().catch(() => {});
+    void this.refreshWallet();
   }
   async signIn(email,password) {
     const auth = await this.#service();

@@ -1,5 +1,7 @@
 import {normalizeGameSpeed, tableDelay} from './table-timing.js';
 import {matchesOfferedSeries} from './table-series.js';
+import {reservedNickname} from './nickname.js';
+const nextSeatName = p => !p.bot && reservedNickname(p.name) ? '플레이어' : p.name;
 
 // A bearer token goes directly to the configured game service. Peers exchange
 // hand IDs and one-hand consent notices, never tokens or personal projections.
@@ -38,7 +40,7 @@ export function chipManifest(plan, room, host, accounts) {
   const humans = seats.filter(Boolean);
   if (!humans.length) throw new Error('칩 대국에는 칩을 보유한 참가자가 한 명 이상 필요합니다.');
   if (new Set(humans).size !== humans.length) throw new Error('한 계정은 한 자리에서만 참가할 수 있습니다.');
-  return {handId:crypto.randomUUID(), room, host, seats, names:plan.seats.map(p => p.name),
+  return {handId:crypto.randomUUID(), room, host, seats, names:plan.seats.map(nextSeatName),
     models:plan.models, rules:plan.rules, firstSeat:plan.firstSeat, ...(pace === 'normal' ? {} : {pace}),
     ...(plan.series ? {series:plan.series} : {}), rankedAI:1, ...(plan.series ? {seriesRoster:1} : {})};
 }
@@ -59,7 +61,7 @@ export function offeredSeat(snapshot, spec, room, userId) {
   if (!Number.isInteger(seat) || seat < 0 || seat > 4 || spec.seats[seat] !== userId) return -1;
   const next = snapshot.nextDeal;
   if (!next || next.firstSeat !== spec.firstSeat || next.seats.length !== 5 ||
-      next.seats.some((p,i) => p.name !== spec.names?.[i] || p.bot !== (spec.seats[i] === null))) return -1;
+      next.seats.some((p,i) => nextSeatName(p) !== spec.names?.[i] || p.bot !== (spec.seats[i] === null))) return -1;
   if (snapshot.botModels.some((model, i) => model !== spec.models?.[i]) ||
       Object.entries(snapshot.rules).some(([key, val]) => spec.rules?.[key] !== val)) return -1;
   return seat;

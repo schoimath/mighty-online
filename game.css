@@ -135,6 +135,19 @@ html:has(.g-practice-review[open]) { overflow: hidden; scrollbar-gutter: auto; }
 }
 .g-practice-review .review-board .g-seat { max-width: min(100%,18rem); }
 .g-practice-review .review-board .g-seat-0 .g-seat-name { max-width: 120px; }
+.g-practice-review .review-board .review-auction-calls {
+  --call-width: clamp(55px,9cqi,84px); display:block;
+  width:min(350px,calc(100% - var(--call-width))); height:calc(100% - 46px);
+}
+.g-practice-review .review-auction-calls .g-auction-call > small {
+  position:static; clip-path:none; max-width:100%; color:#f4f3e6; font-weight:650;
+}
+.g-practice-review .review-auction-calls .review-first-call > strong {
+  background:#234f3b; color:#f8e5ae; border:1px dashed #e7c97b; font:650 .82rem/1.25 system-ui,sans-serif;
+}
+.g-practice-review .review-auction-calls .g-call-new > strong {
+  outline:2px solid #ffdb85; outline-offset:2px;
+}
 .g-practice-review .review-hand { padding: 10px 14px; }
 .g-practice-review .review-hand .g-section-heading { margin: 0 0 6px; }
 .g-practice-review .review-hand .g-section-heading :is(h2,h3) { margin: 0; color: var(--g-cream); font-size: 1rem; }

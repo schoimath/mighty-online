@@ -1,4 +1,5 @@
 import {HostSession} from '../../../session.js';
+import {nicknameError} from '../../../nickname.js';
 import {isModelId, isSelectableModel, modelForNewHand} from '../../../lab/table-agents.js';
 import {normalizeGameSpeed} from '../../../table-timing.js';
 import {beginOffer, acknowledgeOffer, advanceDeals, offerFor, controlNext} from './deals.js';
@@ -37,8 +38,10 @@ function validate(input) {
   if (input.op !== 'join') check(uuid(input.roomId),'테이블 입장 정보를 확인해 주세요.');
   if (!['poll','join'].includes(input.op)) check(uuid(input.requestId),'요청 번호를 확인해 주세요.');
   if (input.after != null) check(Number.isSafeInteger(input.after) && input.after >= 0,'채팅 위치를 확인해 주세요.');
-  if (input.op === 'join') check(typeof input.name === 'string' && input.name.trim() && input.name.trim().length <= 16,
-    '닉네임은 1~16자로 입력해 주세요.');
+  if (input.op === 'join') {
+    const invalid=nicknameError(input.name);
+    check(!invalid,invalid);
+  }
 }
 
 function newMember(accountId,name,now,seq) {

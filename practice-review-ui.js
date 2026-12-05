@@ -2,7 +2,7 @@ import {mighty} from './engine.js';
 import {practiceReplayStep} from './practice-replay.js';
 import {seatPile,handOutcome} from './score-ui.js';
 import {settlements,TABLE_SCORING_VERSION,LEGACY_TABLE_SCORING_VERSION} from './table-scoring.js';
-import {cardFace, cardName, escapeHtml as esc, jokerCallBadge, mightyBadge, playedCardMarkup, suitInfo, tableHandOrder} from './table-card-face.js';
+import {cardFace, cardName, escapeHtml as esc, jokerCallBadge, mightyBadge, playedCardMarkup, suitInfo, suitMark, tableHandOrder} from './table-card-face.js';
 
 const shortCard = card => card === 'JK' ? '★ 조커' : suitInfo[card[0]][0] + card.slice(1);
 const name = (record,seat) => record.names[seat] || ((seat + 1) + '번 자리');
@@ -48,6 +48,58 @@ function cardList(label,cards) {
   return cards?.length ? `<div class="review-card-line"><span>${esc(label)}</span><div>${cards.map(cardChip).join('')}</div></div>` : '';
 }
 
+const isCall = e => Number.isInteger(e?.seat) && e.seat >= 0 && e.seat < 5 &&
+  (e.type === 'pass' || (e.type === 'bid' && Object.hasOwn(suitInfo,e.suit) && Number.isInteger(e.points) && e.points >= 13 && e.points <= 20));
+const auctionScene = step => ['deal','bid','pass','misdeal','discard'].includes(step.event.type) ||
+  (step.event.type === 'snapshot' && ['bid','discard'].includes(step.phase));
+
+// A late participant receipt may contain the public auction but no original hands.
+// Show that auction before the first observed position, without copying future facts into it.
+export function reviewTimeline(steps) {
+  if (!Array.isArray(steps) || !steps.every(s => typeof s?.event?.type === 'string')) return [];
+  return steps.flatMap((s,i) => {
+    const events = s.event.type === 'snapshot' && s.dealNo !== steps[i-1]?.dealNo ? s.event.observedBids : null;
+    if (!Array.isArray(events) || !events.length || !events.every(isCall)) return [s];
+    let bid = null;
+    return [...events.map((event,j) => {
+      if (event.type === 'bid') bid = {seat:event.seat,suit:event.suit,points:event.points};
+      return {seat:s.seat,phase:'bid',dealNo:s.dealNo,trickNo:1,event,turn:events[j+1]?.seat ?? null,
+        bid,declarer:null,call:null,friend:null,friendKnown:false,publicFriendKnown:false,table:[],
+        hands:Array(5).fill(null),counts:Array(5).fill(null),captured:[[],[],[],[],[]],kitty:null,discarded:null,
+        winner:null,trickPoints:null,jokerPlayed:false,result:null};
+    }),s];
+  });
+}
+
+export function reviewAuctionCalls(steps,index) {
+  const s=steps[index], calls=[];
+  if (!s || !auctionScene(s)) return calls;
+  let start=index, order=0;
+  while(start>0 && steps[start-1].dealNo===s.dealNo) start--;
+  for(let j=start;j<=index;j++) {
+    const e=steps[j].event;
+    if(isCall(e)) calls[e.seat]={...e,order:++order};
+  }
+  return calls;
+}
+
+function auctionBadges(step,record,calls) {
+  if (!auctionScene(step)) return '';
+  const e=step.event;
+  const badges=Array.from({length:5},(_,offset)=>{
+    const seat=(step.seat+offset)%5, call=calls[seat];
+    const first=e.type==='deal' && e.firstSeat===seat;
+    if (!first && !call) return '';
+    const last=!first && ['bid','pass'].includes(e.type) && e.seat===seat;
+    const pass=call?.type==='pass', leader=call?.type==='bid' && step.bid?.seat===seat;
+    const label=first?'첫 입찰':pass?'패스':suitInfo[call.suit][1]+' '+call.points+'점';
+    const value=first?'첫 입찰':pass?'패스':suitMark(call.suit)+' '+esc(call.points)+'점';
+    const player=esc(name(record,seat)), order=call?.order;
+    return `<div class="g-auction-call g-played-${offset}${first?' review-first-call':''}${pass?' g-call-pass':''}${leader?' g-call-leader':''}${last?' g-call-new':''}" data-bid-seat="${seat}" aria-label="${order?order+'번째 입찰 · ':''}${player} · ${esc(label)}"><strong>${value}</strong><small title="${player}">${player}</small></div>`;
+  }).join('');
+  return badges ? '<div class="g-auction-calls review-auction-calls" aria-label="자리별 공약과 패스">'+badges+'</div>' : '';
+}
+
 function reviewSeat(step,record,calls,offset) {
   const seat = (step.seat + offset) % 5, player = name(record,seat), mine = seat === step.seat && record.kind !== 'official-public';
   const role = step.declarer === seat ? 'declarer' : step.friendKnown && step.friend === seat ? 'friend' :
@@ -74,6 +126,7 @@ function settingLine(line) {
 
 function reviewBoard(step,record,calls) {
   const {event:e} = step, master = step.bid && mighty(step.bid.suit);
+  const badges=auctionBadges(step,record,calls);
   let center = '', trick = '';
   if (e.type === 'play' || (e.type === 'snapshot' && step.table?.length)) {
     const table = step.table;
@@ -104,7 +157,8 @@ function reviewBoard(step,record,calls) {
       (points?'':'<span class="g-table-symbol" aria-hidden="true">♠</span>')+'<strong>' + esc(summary) + '</strong>') + '</div>';
   }
   const seats = Array.from({length:5},(_,offset) => reviewSeat(step,record,calls,offset)).join('');
-  return `<section class="g-board review-board" aria-label="복기 게임 테이블"><div class="g-felt" data-phase="${esc(step.phase)}"><div class="g-felt-line"></div>${center}${trick}<div class="g-seats">${seats}</div></div></section>`;
+  const auctionOnly=badges && ['deal','bid','pass'].includes(e.type);
+  return `<section class="g-board review-board" aria-label="복기 게임 테이블"><div class="g-felt" data-phase="${esc(step.phase)}"><div class="g-felt-line"></div>${auctionOnly?'':center}${trick}${badges}<div class="g-seats">${seats}</div></div></section>`;
 }
 
 function reviewHand(step) {
@@ -121,7 +175,7 @@ function reviewHand(step) {
   }).join('')}</div></section>`;
 }
 
-export function practiceReviewMarkup(step,record,showAll,calls = []) {
+export function practiceReviewMarkup(step,record,showAll,calls = reviewAuctionCalls([step],0)) {
   const publicView = record.kind === 'official-public';
   if(publicView && step.event.type==='result' && step.result && Array.isArray(record.winnerNames)) {
     const {won,declarer,friend}=step.result;
@@ -167,8 +221,8 @@ export function openPublicReview(container,record,onOpen) {
 
 function openReview(container,record,onOpen,practice) {
   if (!record?.steps?.length || container.querySelector('.g-practice-review[open]')) return;
-  const personal = practice ? record.steps.map((_,i) => practiceReplayStep(record,i)) : record.steps;
-  if (!personal.every(Boolean) || personal.at(-1).event.type !== 'result') return;
+  const personal = practice ? record.steps.map((_,i) => practiceReplayStep(record,i)) : reviewTimeline(record.steps);
+  if (!personal.every(Boolean) || personal.at(-1)?.event?.type !== 'result') return;
   const last = personal.length - 1, jumps = [];
   let previous;
   personal.forEach((step,i) => {
@@ -193,13 +247,7 @@ function openReview(container,record,onOpen,practice) {
     index = Math.max(0,Math.min(last,i));
     const step = all?.checked ? practiceReplayStep(record,index,{showAll:true}) : personal[index];
     const label = stage(step) + ' · ' + (index+1) + ' / ' + personal.length;
-    const calls = [];
-    if (['deal','bid','pass','misdeal'].includes(step.event.type)) {
-      for (let j = index; j >= 0 && personal[j].dealNo === step.dealNo; j--) {
-        const e = personal[j].event;
-        if (e.type === 'bid' || e.type === 'pass') calls[e.seat] ??= e;
-      }
-    }
+    const calls = reviewAuctionCalls(personal,index);
     body.innerHTML = practiceReviewMarkup(step,record,Boolean(all?.checked),calls);
     output.textContent = label;
     const announcement = document.createElement('span');

@@ -149,4 +149,119 @@ try{
     }else assert.equal(memberHall.top.length,0);
   }
   console.log('PASS replay vault migrations, automatic rank/backfill, normalization, eligibility, scope, private/public references, bookmark quotas, deletion and grants');
+  // Seed under the old rule; recent rows 6..10 must be recovered from settled
+  // hands, including rows which the previous five-entry retention removed.
+  const a=uuid(), b=uuid(), c=uuid(), outsider=uuid();
+  for(const [i,u] of [a,b,c,outsider].entries())await db.query(
+    "insert into auth.users(id,email,email_confirmed_at,raw_user_meta_data) values($1,'rank@example.invalid',now(),$2)",
+    [u,JSON.stringify({nickname:'Rank'+i})]);
+  const pre=new Map();
+  for(let n=1000;n<1012;n++)pre.set(n,await finish(a,n));
+  await call('save',a,pre.get(1002)); // Retained through public and personal eviction.
+  const low=await finish(outsider,600),lowId=(await call('mine',outsider)).top[0].entryId;
+  const formerlyPublic=(await call('mine',a)).top[0].entryId;
+  assert.equal((await call('mine',a)).top.length,5);
+  assert.equal(await one('select count(*)::int v from mighty_private.replay_entries where owner=$1 and hand_id=$2',[a,pre.get(1003)]),0);
+  await migration('global_replay_top_ten');
+  const hof=async()=>await call('hall');
+  const globalScores=h=>h.rows.map(r=>+r.score);
+  const unavailable={failure:'unavailable'};
+  let g=await hof();
+  assert.deepEqual(globalScores(g),[1011,1010,1009,1008,1007,1006,1005,1004,1003,1002]);
+  assert.equal(g.more,false);assert.deepEqual(await call('hall',null,null,null,10),{rows:[],more:false});
+  assert.deepEqual((await call('hall',null,null,null,5)).rows,g.rows.slice(5));
+  assert.notEqual(g.rows[0].entryId,formerlyPublic);
+  assert.equal((await call('public-replay',null,null,formerlyPublic)).handId,pre.get(1011)); // Previously shared link.
+  assert.deepEqual((await call('mine',a)).top.map(r=>+r.score),[1011,1010,1009,1008,1007]);
+  assert.equal((await call('mine',a)).bookmarks[0].handId,pre.get(1002));
+  for(const r of g.rows){
+    assert.deepEqual(r.winners,['Rank0']);assert.ok(!('nickname' in r||'role' in r));
+    assert.notEqual(r.entryId,pre.get(+r.score));
+    assert.equal((await call('public-replay',null,null,r.entryId)).handId,pre.get(+r.score));
+    assert.ok(!('handId' in r||'owner' in r||'seat' in r));
+  }
+  assert.deepEqual(await call('replay',a,pre.get(1003)),unavailable); // Global-only.
+  assert.deepEqual(await call('public-replay',null,null,lowId),unavailable);
+  assert.equal((await call('replay',outsider,low)).handId,low); // Private top below cutoff.
+  const tenth=g.rows[9].entryId,tie=await finish(b,1002),tieId=(await call('mine',b)).top[0].entryId;
+  assert.equal((await hof()).rows[9].entryId,tenth); // Earlier record wins the tied cutoff.
+  assert.deepEqual(await call('public-replay',null,null,tieId),unavailable);
+  const high=await finish(c,1010);
+  g=await hof();assert.deepEqual(globalScores(g),[1011,1010,1010,1009,1008,1007,1006,1005,1004,1003]);
+  assert.deepEqual(g.rows.map(r=>r.place),[1,2,2,4,5,6,7,8,9,10]);
+  assert.equal((await call('public-replay',null,null,g.rows[2].entryId)).handId,high);
+  assert.deepEqual(await call('public-replay',null,null,tenth),unavailable);
+  assert.equal((await call('replay',a,pre.get(1002))).handId,pre.get(1002)); // Bookmark survives.
+  assert.deepEqual(await call('replay',b,pre.get(1002)),unavailable);
+  assert.deepEqual(await call('save',a,pre.get(1003)),{ok:true});
+  assert.equal((await call('replay',a,pre.get(1003))).handId,pre.get(1003));
+  await call('remove',a,pre.get(1003));assert.deepEqual(await call('replay',a,pre.get(1003)),unavailable);
+  await finish(a,2001);await finish(a,2002); // Trigger maintains ten; an old bookmarked row leaves it.
+  assert.equal(await one('select count(*)::int v from mighty_private.replay_entries where owner=$1 and hall',[a]),10);
+  assert.equal((await call('replay',a,pre.get(1002))).handId,pre.get(1002));
+  assert.equal((await call('mine',a)).top.length,5);
+  await finish(outsider,9000,{sub:true});await finish(outsider,9001,{complete:false});
+  assert.deepEqual(globalScores(await hof()).slice(0,2),[2002,2001]);
+  // Account removal must refill the list, without exposing its old public links.
+  await db.query('update auth.users set deleted_at=now() where id=$1',[a]);
+  g=await hof();assert.equal((await call('public-replay',null,null,g.rows[0].entryId)).handId,high);
+  assert.ok(g.rows.some(r=>r.winners.includes('Rank1')));assert.deepEqual(await call('public-replay',null,null,formerlyPublic),unavailable);
+  await db.query('update auth.users set email_confirmed_at=null where id=$1',[c]);
+  assert.equal((await call('public-replay',null,null,(await hof()).rows[0].entryId)).handId,tie);
+  // Keep two individual bests, but publish just one game, listing both winners.
+  const shared=uuid(),at=new Date(Date.UTC(2026,11,5,6)).toISOString();
+  const result={won:true,points:19,target:15,declarer:0,friend:1};
+  const state={round:{bid:{suit:'S',points:15},result},bots:[false,false,true,true,true],
+    gameRecord:{format:1,complete:true,seats:['human','human','ai','ai','ai'].map(initial=>({initial}))}};
+  await db.query("insert into mighty_private.hands(id,room,host_id,seats,manifest,state) values($1,'TEST01',$2,array[$2::uuid,$3::uuid,null,null,null],repeat('0',64),$4::jsonb)",[shared,b,outsider,JSON.stringify(state)]);
+  for(const u of [b,outsider])await db.query("insert into mighty_private.chip_entries(kind,hand_id,user_id,delta,balance_after,booked_at) values('settlement',$1,$2,3000,4000,$3)",[shared,u,at]);
+  await db.query('update mighty_private.hands set settled=true where id=$1',[shared]);
+  g=await hof();
+  const sharedId=g.rows[0].entryId;
+  assert.equal(g.rows[0].place,1);assert.deepEqual(g.rows[0].winners,['Rank1','Rank3']);
+  assert.equal(g.rows.filter(r=>r.score==='3000').length,1);
+  assert.equal((await call('public-replay',null,null,sharedId)).handId,shared);
+  assert.equal((await call('mine',b)).top[0].handId,shared);assert.equal((await call('mine',outsider)).top[0].handId,shared);
+  assert.notEqual((await call('mine',b)).top[0].entryId,(await call('mine',outsider)).top[0].entryId);
+  await db.query('update auth.users set deleted_at=now() where id=$1',[b]);
+  g=await hof();assert.equal(g.rows[0].entryId,sharedId);
+  assert.deepEqual(g.rows[0].winners,['플레이어 1','Rank3']);
+  await db.query('update auth.users set deleted_at=null where id=$1',[b]);
+  // A defending team includes two humans and an original AI. Their highest
+  // eligible normalized score determines the game's rank; the AI has no entry.
+  const defense=uuid(), mixed={won:false,points:10,target:18,declarer:0,friend:3,misdealDoubles:1};
+  const mixedState={round:{bid:{suit:'D',points:18},result:mixed},bots:[true,false,false,true,true],
+    names:['AI loser','private seat 2','private seat 3','AI loser 2','AI old nickname'],
+    gameRecord:{format:1,complete:true,seats:['ai','human','human','ai','ai'].map((initial,i)=>({initial,...(i===4?{nickname:'온새미'}:{})}))}};
+  await db.query("insert into mighty_private.hands(id,room,host_id,seats,manifest,state) values($1,'TEST01',$2,array[null,$2::uuid,$3::uuid,null,null],repeat('0',64),$4::jsonb)",[defense,b,outsider,JSON.stringify(mixedState)]);
+  for(const [u,delta] of [[b,6400],[outsider,6200]])await db.query("insert into mighty_private.chip_entries(kind,hand_id,user_id,delta,balance_after,booked_at) values('settlement',$1,$2,$3,8000,$4)",[defense,u,delta,at]);
+  await db.query('update mighty_private.hands set settled=true where id=$1',[defense]);
+  g=await hof();assert.equal(g.rows[0].score,'3200');assert.deepEqual(g.rows[0].winners,['Rank1','Rank3','AI 온새미']);
+  assert.equal(g.rows.filter(r=>r.winners.includes('AI 온새미')).length,1);
+  assert.ok(!JSON.stringify(g).match(/private seat|loser|old nickname/));
+  // Ten unique hands remain available, even when all of them have two eligible winners.
+  for(let j=0;j<11;j++){
+    const id=uuid(),total=5000+j;
+    await db.query("insert into mighty_private.hands(id,room,host_id,seats,manifest,state) values($1,'TEST01',$2,array[$2::uuid,$3::uuid,null,null,null],repeat('0',64),$4::jsonb)",[id,b,outsider,JSON.stringify(state)]);
+    for(const u of [b,outsider])await db.query("insert into mighty_private.chip_entries(kind,hand_id,user_id,delta,balance_after,booked_at) values('settlement',$1,$2,$3,9000,$4)",[id,u,total,at]);
+    await db.query('update mighty_private.hands set settled=true where id=$1',[id]);
+  }
+  g=await hof();assert.deepEqual(globalScores(g),Array.from({length:10},(_,j)=>5010-j));
+  assert.equal(new Set(g.rows.map(r=>r.entryId)).size,10);assert.ok(g.rows.every(r=>r.winners.length===2));
+  assert.deepEqual(await call('public-replay',null,null,sharedId),unavailable);
+  // Read the real game again through the new public list and its spectator URL.
+  // Isolate its five accounts so the intentionally huge fixture scores drop out.
+  await db.query('update auth.users set deleted_at=now() where not (id=any($1::uuid[]))',[members]);
+  const realList=(await read({op:'hall'})).rows;assert.equal(realList.length,1);
+  const row=realList[0],spectator=(await read({op:'public-replay',entryId:row.entryId})).record;
+  const winners=members.flatMap((u,i)=>Number(ledger.rows.find(e=>e.user_id===u).delta)>0
+    ? [i===0||i===2?'플레이어 '+(i+1):'공개별명'+i]:[]);
+  assert.deepEqual(row.winners,winners);assert.deepEqual(spectator.winnerNames.filter(Boolean),winners);
+  assert.equal(spectator.entryId,row.entryId);assert.equal(spectator.steps.filter(s=>s.event.type==='play').length,50);
+  assert.ok(spectator.steps.every(s=>s.hands.every(h=>h===null)&&s.kitty===null&&s.discarded===null));
+  for(const secret of [...members,handId,'PRIVATE','@'])assert.ok(!JSON.stringify([row,spectator]).includes(secret));
+  assert.equal((await api(new Request('https://offline.invalid',{method:'POST',body:JSON.stringify({op:'public-replay',entryId:handId})}))).status,404);
+  for(const role of ['anon','authenticated','service_role'])await assert.rejects(()=>db.transaction(async tx=>{
+    await tx.exec('set local role '+role);await tx.query('select * from mighty_private.replay_global_top()');}),e=>e.code==='42501');
+  console.log('PASS global ten distinct hands, human and AI winner rosters, stable hand references, historic backfill, personal five, bookmarks, eviction, deterministic ties, inactive accounts, service permissions');
 }finally{await db.close();}

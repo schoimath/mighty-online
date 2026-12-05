@@ -17,6 +17,7 @@ import {modelLabel, modelSettings, modelSummary, roomModelOption} from './model-
 import {VERSION} from './release.js';
 import {rememberRoom, roomPreferences} from './room-preferences.js';
 import {accountClient} from './account-client.js';
+import {nicknameError} from './nickname.js';
 import {setupChipLeaderboard} from './chip-leaderboard.js';
 import {setupAccountUI} from './account-ui.js';
 import {createPersonalReplayRecorder} from './personal-replay-recorder.js';
@@ -46,8 +47,9 @@ document.querySelectorAll('[data-icon]').forEach(el => {
   el.innerHTML = '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24">' + icons[el.dataset.icon] + '</svg>';
 });
 
+const tableName = name => nicknameError(name) ? '플레이어' : name.trim();
 let nickname = '플레이어';
-try { nickname = localStorage.getItem('mighty-nickname')?.trim().slice(0,16) || nickname; } catch {}
+try { nickname = tableName(localStorage.getItem('mighty-nickname')); } catch {}
 function saveName(name) {
   nickname = name;
   $('profile-name').textContent = name;
@@ -222,6 +224,7 @@ function onAccount(state) {
   if (mode === 'practice' && snapshot?.game) updateSeatBalances($('game'), practiceSeatBalances(state));
   if (!state.ready) return;
   const id = state.user?.id ?? null;
+  if (id && nickname !== tableName(state.user.nickname)) saveName(tableName(state.user.nickname));
   if (id === lastAccount) return;
   personalDialog?.close();
   closeReplayVault();
@@ -237,7 +240,6 @@ function onAccount(state) {
   }
   if (chatRoomId) chat.enterRoom(chatRoomId,id);
   lastAccount = id;
-  if (id) saveName(state.user.nickname);
   refreshActiveHand();
 }
 
@@ -1245,7 +1247,7 @@ async function reconnectSpectatorLobby() {
       if (!room || !['waiting','playing','finished'].includes(room.phase)) {
         throw new Error('지금은 대기실이 닫혀 있습니다.');
       }
-      const name = accountClient.state.user?.nickname || nickname;
+      const name = accountClient.state.user ? tableName(accountClient.state.user.nickname) : nickname;
       if (room.serverLobby === true) { await enterServerLobby(name,room,signal,{watchOnly:true}); return; }
       await connectRoom('join', name, watched.code, signal,
         {publicRoom:true, slot:watched.slot, intent:'watch', signalRoute:room.signalRoute});
@@ -2133,7 +2135,7 @@ async function enterServerLobby(name, room, signal, {initialRoomId,watchOnly = f
   lobby.account = account;
   try {
     if (initialRoomId) await lobby.send('poll',{},signal);
-    else await lobby.send('join',{name:accountClient.state.user?.nickname || name,preferences:roomPreferences(),watchOnly},signal);
+    else await lobby.send('join',{name:accountClient.state.user ? tableName(accountClient.state.user.nickname) : name,preferences:roomPreferences(),watchOnly},signal);
     lobby.schedule();
   } catch (error) {
     lobby.close();
@@ -2204,7 +2206,7 @@ async function enterPublicTable(name, code, signal, options, showStatus) {
     if (failedRoom && !empty && !room.liveHandId && (attempt === 3 || Date.now()-started >= 8000)) break;
     showStatus(empty ? '빈 테이블을 여는 중…' : failedRoom ? '대기실 연결을 다시 확인하는 중…' : '대기실에 연결 중…');
     try {
-      const actorName = accountClient.state.user?.nickname || name;
+      const actorName = accountClient.state.user ? tableName(accountClient.state.user.nickname) : name;
       const account = accountClient.state.user?.id;
       let autoSeatAccount;
       if (account && (empty || room.phase === 'waiting')) {
@@ -2275,9 +2277,10 @@ async function openForm(kind, code = '', publicIntent = null, slot = null, fromP
   $('setup-form').onsubmit = async event => {
     event.preventDefault();
     if (pendingConnect) return;
-    const name = (accountClient.state.user?.nickname || $('name-field').value).trim();
+    const name = accountClient.state.user ? tableName(accountClient.state.user.nickname) : $('name-field').value.trim();
     const code = normalizeRoomCode($('code-field')?.value);
-    if (!name || name.length > 16) { $('form-error').textContent = '닉네임은 1~16자로 입력해 주세요.'; return; }
+    const invalidName = nicknameError(name);
+    if (invalidName) { $('form-error').textContent = invalidName; return; }
     if (joining && !/^[A-Z0-9]{6}$/.test(code)) { $('form-error').textContent = '영문과 숫자로 된 6자리 방 코드를 입력해 주세요.'; return; }
     saveName(name);
     if (profile) { closeModal(); return; }
@@ -2319,7 +2322,7 @@ async function openForm(kind, code = '', publicIntent = null, slot = null, fromP
     if (watchHandId) { form.requestSubmit(); return; }
     await (accountClient.identityReady ?? accountClient.ready);
     if (mode !== 'lobby' || pendingConnect || !form.isConnected || !$('modal').open || !accountClient.state.user) return;
-    $('name-field').value = accountClient.state.user.nickname || nickname;
+    $('name-field').value = tableName(accountClient.state.user.nickname);
     $('name-field').readOnly = true;
     if (fromPublicList) form.requestSubmit();
   }

@@ -1,10 +1,13 @@
-const titles = {signin:'로그인', signup:'회원가입', sent:'인증 메일 확인', forgot:'비밀번호 재설정',
+import {reservedNickname} from './nickname.js';
+const titles = {signin:'로그인', signup:'회원가입', rename:'닉네임 변경', sent:'인증 메일 확인', forgot:'비밀번호 재설정',
   resend:'인증 메일 다시 받기', password:'새 비밀번호 설정', checking:'메일 링크 확인 중',
   linkError:'메일 링크 확인', account:'내 계정'};
 const format = new Intl.NumberFormat('ko-KR');
 const field = (name, label, type, attrs = '') =>
   `<label class="field">${label}<input name="${name}" type="${type}" required ${attrs}></label>`;
 const emailField = field('email','이메일','email','autocomplete="email" maxlength="254"');
+const nicknameField = field('nickname','테이블 닉네임','text','autocomplete="nickname" maxlength="16" aria-describedby="nickname-hint"') +
+  '<small id="nickname-hint">AI로 시작하는 이름은 AI 선수 전용입니다.</small>';
 const passField = (label, fresh) => field('password',label,'password',fresh ? 'autocomplete="new-password" minlength="8"' : 'autocomplete="current-password"');
 const link = (action, label) => `<button class="account-link" type="button" data-account="${action}">${label}</button>`;
 const actions = (...links) => '<div class="account-actions">' + links.join('') + '</div>';
@@ -48,7 +51,9 @@ export function setupAccountUI(client, {onChange} = {}) {
       body.innerHTML = '<dl class="account-summary"><div><dt>닉네임</dt><dd data-value="nickname"></dd></div>' +
         '<div><dt>인증 이메일</dt><dd data-value="email"></dd></div><div><dt>보유 칩</dt><dd data-value="balance"></dd></div>' +
         '<div><dt>전체 칩 순위</dt><dd data-value="rank"></dd></div></dl>' +
-        '<p data-recovery hidden></p>' + actions(link('refresh','잔액·순위 다시 조회'),link('logout','로그아웃'));
+        '<p data-recovery hidden></p>' + (reservedNickname(state.user.nickname)
+          ? '<p>현재 닉네임이 AI 선수 이름과 겹쳐 새 테이블에서는 ‘플레이어’로 표시됩니다.</p>' : '') +
+        actions(link('rename','닉네임 변경'),link('refresh','잔액·순위 다시 조회'),link('logout','로그아웃'));
       body.querySelector('[data-value="nickname"]').textContent = state.user.nickname;
       body.querySelector('[data-value="email"]').textContent = state.user.email;
       updateWalletDetails();
@@ -60,9 +65,11 @@ export function setupAccountUI(client, {onChange} = {}) {
       body.innerHTML = actions(link('forgot','재설정 메일 다시 받기'),link('sent','가입 인증 코드 입력'),link('signin','로그인'));
       $('account-error').textContent = state.linkError;
     } else if (page === 'signup') {
-      body.innerHTML = form(field('nickname','테이블 닉네임','text','autocomplete="nickname" maxlength="16"') +
+      body.innerHTML = form(nicknameField +
         emailField + passField('비밀번호 (8자 이상)',true), '인증 메일 받기') +
         '<p>이메일 인증을 마치면 처음 한 번 1,000칩을 받습니다.</p>' + actions(link('signin','로그인'));
+    } else if (page === 'rename') {
+      body.innerHTML = '<p>닉네임을 변경하면 100칩이 차감됩니다.</p>' + form(nicknameField,'100칩으로 닉네임 변경') + actions(link('account','돌아가기'));
     } else if (page === 'sent') {
       body.innerHTML = '<p>메일에 적힌 숫자 코드를 입력하거나 메일의 인증 링크를 열어 주세요.</p>' +
         form(emailField + field('code','이메일 인증 코드','text','autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10"'), '인증 확인') +
@@ -148,6 +155,9 @@ export function setupAccountUI(client, {onChange} = {}) {
     const password = values.get('password');
     run(async () => {
       switch (page) {
+        case 'rename':
+          await client.changeNickname(values.get('nickname'));
+          return ['account','닉네임을 변경했습니다.'];
         case 'signup':
           await client.signUp(email,password,values.get('nickname'));
           return client.state.user ? ['account'] : ['sent','인증 메일을 요청했습니다.'];
@@ -188,7 +198,7 @@ export function setupAccountUI(client, {onChange} = {}) {
       } else if (page !== 'checking') {
         show('checking','메일 링크를 확인하고 있습니다…',false);
       }
-    } else if (dialog.open && page === 'account' && previousId && previousId !== state.user?.id) {
+    } else if (dialog.open && ['account','rename'].includes(page) && previousId && previousId !== state.user?.id) {
       show(state.user ? 'account' : 'signin');
     } else if (dialog.open && !busy) {
       if (page === 'password' && state.linkError) show('linkError');

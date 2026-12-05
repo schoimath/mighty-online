@@ -1,4 +1,5 @@
 import {validateTableRules as validateRules} from '../../../table-deal.js';
+import {reservedNickname,reservedNameMessage} from '../../../nickname.js';
 import {applyAction, canDeclareSetting, concealNextDeal, createGame, getSpectatorView, getTableBotObservation, getView, resolveSetting} from '../../../table-deal.js';
 import {analyzeSetting} from '../../../table-claim.js';
 import {shouldDeclareSetting} from '../../../bot-setting.js';
@@ -28,6 +29,7 @@ function manifestOf(request) {
   const humans = normalized.filter(Boolean);
   check(humans.length && new Set(humans).size === humans.length, '서로 다른 계정으로 자리에 참가해 주세요.');
   check(five(names) && names.every(n => typeof n === 'string' && n.trim() && n.length <= 16), '자리별 닉네임을 확인해 주세요.');
+  check(!names.some((name,seat) => normalized[seat] && reservedNickname(name)),reservedNameMessage);
   check(five(models) && models.every(isModelId), '자리별 AI 모델을 확인해 주세요.');
   check(Number.isInteger(firstSeat) && firstSeat >= 0 && firstSeat < 5, '첫 공약 자리를 확인해 주세요.');
   const pace = normalizeGameSpeed(request.pace);
