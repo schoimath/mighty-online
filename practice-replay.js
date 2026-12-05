@@ -22,7 +22,7 @@ function append(record, event, state) {
 
 export function startPracticeReplay(round, seat, names) {
   if (!Number.isInteger(seat) || seat < 0 || seat > 4 || round.phase !== 'bid') return null;
-  const record = {format:1, seat, names:[...names], rules:{...round.rules}, steps:[]};
+  const record = {format:1, seat, names:[...names], rules:{...round.rules}, scoringVersion:round.scoringVersion, steps:[]};
   append(record, {type:'deal', firstSeat:round.firstSeat}, position(round));
   return record;
 }

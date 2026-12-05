@@ -32,3 +32,8 @@ entrypoint = "./functions/member-mail/index.ts"
 # with Auth and checks room membership and host authority on the server.
 verify_jwt = false
 entrypoint = "./functions/public-lobby/index.ts"
+
+[functions.replay-vault]
+# Public requests receive public moves only. Personal requests verify the bearer with Auth.
+verify_jwt = false
+entrypoint = "./functions/replay-vault/index.ts"

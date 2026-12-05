@@ -15,15 +15,22 @@ export function settlementDetails(result, trump, scoringVersion = TABLE_SCORING_
   if (friend == null && scoringVersion === LEGACY_TABLE_SCORING_VERSION) bonuses.push('노프렌드');
   const difference = points - target;
   const base = won ? 2 * (target - 13) + difference : difference;
-  const multiplier = 2 ** bonuses.length;
-  return {base, bonuses, multiplier, unit: base * multiplier};
+  const misdealDoubles = result.misdealDoubles ?? 0;
+  if (!Number.isSafeInteger(misdealDoubles) || misdealDoubles < 0) throw new Error('딜미스 횟수를 확인해 주세요.');
+  const misdealMultiplier = 2 ** misdealDoubles;
+  const multiplier = (2 ** bonuses.length) * misdealMultiplier;
+  const unit = base * multiplier;
+  if (!Number.isSafeInteger(multiplier) || !Number.isSafeInteger(unit)) throw new Error('정확하게 정산할 수 있는 점수 범위를 넘었습니다.');
+  return {base, bonuses, multiplier, misdealDoubles, misdealMultiplier, unit};
 }
 
 export function settlements(result, trump, scoringVersion = TABLE_SCORING_VERSION) {
   const {unit} = settlementDetails(result, trump, scoringVersion);
   if (unit === 0) return Array(5).fill(0);
-  return Array.from({length: 5}, (_, seat) => {
+  const deltas = Array.from({length: 5}, (_, seat) => {
     if (seat === result.declarer) return (result.friend == null ? 4 : 2) * unit;
     return seat === result.friend ? unit : -unit;
   });
+  if (!deltas.every(Number.isSafeInteger)) throw new Error('정확하게 정산할 수 있는 점수 범위를 넘었습니다.');
+  return deltas;
 }

@@ -249,7 +249,7 @@ button.seat-place:hover { border-color:#47744d; background:#ecf4e8; }
 .room-rule-settings {
   margin: 15px 0; padding: 0 4px 6px; container: room-rules / inline-size;
 }
-.room-rule-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 2px; }
+.room-rule-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px 2px; }
 .room-rule-cell {
   position: relative; display: grid; grid-template: 1fr auto / minmax(0, 1fr); justify-items: center; min-width: 0;
 }

@@ -7,8 +7,8 @@ export const SPLIT_API_VERSION = 2;
 
 const contract = ({suit,points}) => ({suit,points});
 const bidRecord = ({seat, pass, suit, points}) => pass ? {seat, pass:true} : {seat, suit, points};
-function publicRules({minBid,allowFirstFriend,allowFirstJokerCall,allowLastJoker}) {
-  return {minBid,allowFirstFriend,allowFirstJokerCall,allowLastJoker};
+function publicRules({minBid,allowFirstFriend,allowFirstJokerCall,allowLastJoker,doubleMisdeal}) {
+  return {minBid,allowFirstFriend,allowFirstJokerCall,allowLastJoker,doubleMisdeal:doubleMisdeal === true};
 }
 
 function modelRules(view) {
@@ -58,6 +58,7 @@ export function turnRequest(view, seed, version = API_VERSION) {
   // Explicitly project game information. Account and transport metadata stay outside the API.
   const observation = {
     seat:v.seat, turn:v.turn, phase:v.phase, dealNo:v.dealNo, rules:v.rules,
+    ...(v.misdealCount > 0 ? {misdealCount:v.misdealCount} : {}),
     hand:v.hand, counts:v.counts, passed:v.passed, bid:v.bid,
     bidHistory:v.bidHistory.map(bidRecord),
     declarer:v.declarer, friendKnown:v.friendKnown, friend:v.friendKnown ? v.friend : null,
@@ -101,6 +102,7 @@ export function strategyRequest(view) {
   const declarer = view.seat === view.declarer && situation !== 'bid';
   const observations = {
     seat:view.seat, dealNo:view.dealNo, hand:view.hand, counts:view.counts, passed:view.passed,
+    ...(view.misdealCount > 0 ? {misdealCount:view.misdealCount} : {}),
     bid:view.bid && bidRecord(view.bid), bidHistory, declarer:view.declarer,
     ...auctionState(view, bidHistory),
     knownKitty:declarer ? view.knownKitty ?? [] : [],
@@ -118,6 +120,7 @@ export function playRequest(view) {
   const isDeclarer = v.seat === v.declarer;
   const observations = {
     seat:v.seat, hand:[...v.hand],
+    ...(v.misdealCount > 0 ? {misdealCount:v.misdealCount} : {}),
     knownKitty:isDeclarer ? [...(v.knownKitty ?? [])] : [],
     discarded:isDeclarer ? [...(v.discarded ?? [])] : [],
     bidHistory:v.bidHistory.map(bidRecord), contract:{seat:v.declarer, ...contract(v.bid)},

@@ -1,0 +1,152 @@
+// Disposable real PostgreSQL (PGlite). No production data or network needed.
+import assert from 'node:assert/strict';
+import {randomUUID as uuid} from 'node:crypto';
+import {readFile,readdir} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {DECK,legalPlays,pointsIn,sortHand} from '../../engine.js';
+import {repository} from '../functions/chip-hand/handler.js';
+import {operateHand} from '../functions/chip-hand/hand.js';
+import {beginGameRecord} from '../functions/chip-hand/game-record.js';
+import {vaultHandler} from '../functions/replay-vault/handler.js';
+const m=await import(process.argv[2]?pathToFileURL(resolve(process.argv[2])).href:'@electric-sql/pglite');
+const db=new (m.PGlite??m.default.PGlite)(), dir=new URL('../migrations/',import.meta.url);
+const files=await readdir(dir),migration=async suffix=>db.exec(await readFile(new URL(files.find(f=>f.endsWith('_'+suffix+'.sql')),dir),'utf8'));
+const one=async(q,params=[]) => (await db.query(q,params)).rows[0].v;
+const call=(op,user=null,hand=null,entry=null,offset=0,role='service_role')=>db.transaction(async tx=>{
+  await tx.exec('set local role '+role);
+  return (await tx.query('select public.mighty_replay_vault($1,$2,$3,$4,$5) v',[op,user,hand,entry,offset])).rows[0].v;
+});
+const me=uuid(),other=uuid(); let ordinal=0;
+async function finish(user,score,{exponent=0,sub=false,complete=true,names,realState}={}){
+  const id=uuid(),r={won:score>0,points:score>0?20:5,target:16,declarer:0,friend:null,...(exponent?{misdealDoubles:exponent}:{})};
+  const state={bots:[sub,true,true,true,true],names:names??['SECRET owner','AI 두','AI 셋','AI 넷','AI 다섯'],round:{bid:{suit:'N',points:16},result:r},
+    gameRecord:{format:1,complete,result:r,seats:[{initial:'human'},...Array(4).fill({initial:'ai'})]}};
+  const at=new Date(Date.UTC(2026,11,5,0,ordinal++)).toISOString();
+  await db.query("insert into mighty_private.hands(id,room,host_id,seats,manifest,state) values($1,'TEST01',$2,array[$2::uuid,null,null,null,null],repeat('0',64),$3::jsonb)",[id,user,JSON.stringify(realState??state)]);
+  await db.query("insert into mighty_private.chip_entries(kind,hand_id,user_id,delta,balance_after,booked_at) values('settlement',$1,$2,$3,1000,$4)",[id,user,String(score*2**exponent),at]);
+  await db.query('update mighty_private.hands set settled=true where id=$1',[id]);return id;
+}
+try{
+  await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+    create schema auth;grant usage on schema auth to authenticated,anon,service_role;
+    create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,deleted_at timestamptz,raw_user_meta_data jsonb);
+    create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;`);
+  for(const suffix of ['chip_wallets','settlement_chip_recovery','hand_seat_balances','public_community_board',
+    'public_chip_leaderboard','virtual_leaderboard_profiles','rename_leaderboard_profiles','limit_chip_leaderboard_to_top_20',
+    'personal_chip_rank','room_chat_archive','chip_room_handoff','room_directory_slots','ranked_ai_players','series_ai_rosters'])
+    await migration(suffix);
+  for(const u of [me,other])await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'a@example.invalid',now())",[u]);
+  const old=await finish(me,40,{exponent:2});
+  const missing=await finish(me,999,{complete:false});
+  const lost=await finish(me,-10);
+  await migration('replay_vault');
+  await migration('wide_misdeal_settlement');
+  let self=await call('mine',me);assert.equal(self.top.length,1);assert.equal(self.top[0].handId,old);
+  assert.equal(self.top[0].score,'40');assert.equal(self.top[0].settledScore,'160');
+  const oldEntry=self.top[0].entryId;
+  assert.deepEqual(await call('save',me,old),{ok:true});assert.deepEqual(await call('save',me,old),{ok:true});
+  assert.deepEqual(await call('save',me,missing),{failure:'unavailable'});
+  await finish(me,999,{sub:true});await finish(other,60);
+  for(const n of [55,70,75,80,90])await finish(me,n);
+  self=await call('mine',me);
+  assert.deepEqual(self.top.map(r=>Number(r.score)),[90,80,75,70,55]);assert.equal(self.bookmarks.length,1);
+  assert.equal(self.bookmarks[0].handId,old);assert.deepEqual(await call('public-replay',null,null,oldEntry),{failure:'unavailable'});
+  const pub=await call('hall');assert.equal(pub.rows.length,6);
+  assert.deepEqual(pub.rows.map(r=>r.place),[1,2,3,4,5,6]);assert.ok(!JSON.stringify(pub).includes('SECRET'));
+  for(const r of pub.rows){assert.equal(r.handId,undefined);assert.equal(r.owner,undefined);assert.equal(r.nickname,'플레이어 1');}
+  const live=await call('public-replay',null,null,pub.rows[0].entryId);assert.equal(live.seat,0);
+  assert.equal((await call('replay',me,old)).handId,old);assert.deepEqual(await call('replay',other,old),{failure:'unavailable'});
+  assert.deepEqual(await call('save',other,old),{failure:'unavailable'});assert.deepEqual(await call('replay',null,old),{failure:'login_required'});
+  for(const role of ['anon','authenticated']){
+    await assert.rejects(()=>call('public-replay',me,null,pub.rows[0].entryId,0,role),e=>e.code==='42501');
+    await assert.rejects(()=>db.transaction(async tx=>{await tx.exec('set local role '+role);await tx.query('select * from mighty_private.replay_entries');}),e=>e.code==='42501');
+  }
+  assert.deepEqual(await call('save',me,lost),{ok:true});
+  for(let i=0;i<18;i++)assert.deepEqual(await call('save',me,await finish(me,-2)),{ok:true});
+  assert.deepEqual(await call('save',me,await finish(me,-4)),{failure:'bookmark_limit'});
+  assert.deepEqual(await call('save',me,lost),{ok:true});
+  assert.deepEqual(await call('remove',other,lost),{ok:true});assert.equal((await call('mine',me)).bookmarks.length,20);
+  const top=self.top[0].handId;
+  await call('remove',me,lost);await call('save',me,top);await call('remove',me,top);
+  assert.equal((await call('replay',me,top)).handId,top);assert.deepEqual(await call('replay',me,lost),{failure:'unavailable'});
+  await db.query('update auth.users set deleted_at=now() where id=$1',[other]);assert.equal((await call('hall')).rows.length,5);
+  assert.equal(await one("select relrowsecurity v from pg_class where oid='mighty_private.replay_entries'::regclass"),true);
+  // End-to-end: real accepted events, SQL trigger, private service RPC and the
+  // same HTTP handler the site calls. With no live Supabase or customer data.
+  let signedUser=null;
+  const api=vaultHandler({url:'https://offline.invalid',publicKey:'example',serviceKey:'sb_secret_example',send:async(url,opt)=>{
+    if(url.endsWith('/auth/v1/user'))return Response.json({id:signedUser,email:'local@example.invalid',email_confirmed_at:'ok'});
+    const p=JSON.parse(opt.body);return Response.json(await call(p.p_op,p.p_user,p.p_hand,p.p_entry,p.p_offset));
+  }});
+  const read=async(payload,auth=false)=>{const res=await api(new Request('https://offline.invalid',{method:'POST',
+    headers:auth?{authorization:'Bearer local-test'}:{},body:JSON.stringify(payload)}));assert.equal(res.status,200);return res.json();};
+  // Exercise the current chip repository and DB RPCs without bypassing wallet
+  // settlement. Only the shuffled opening deal is fixed to permit a misdeal.
+  const members=Array.from({length:5},()=>uuid()),handId=uuid(),now=Date.now();
+  for(const [i,u] of members.entries())await db.query("insert into auth.users(id,email,email_confirmed_at,raw_user_meta_data) values($1,'qa@example.invalid',now(),$2::jsonb)",
+    [u,JSON.stringify({nickname:i===0?'qa@example.invalid':i===2?u:'공개별명'+i})]);
+  let actor=members[0];
+  const args={chips_ready:['uuid','text','integer','text'],chips_start_hand:['uuid','text','uuid','jsonb','jsonb'],
+    chips_read_hand:['uuid'],chips_update_hand:['uuid','integer','jsonb','jsonb']};
+  const repo=repository('https://offline.invalid','example','sb_secret_example','Bearer example',async(url,opt)=>{
+    const method=url.split('/').at(-1),body=Object.entries(JSON.parse(opt.body));assert.ok(args[method]);
+    const placeholders=body.map(([k],i)=>k+' => $'+(i+1)+'::'+args[method][i]);
+    const bindings=body.map(([,v],i)=>args[method][i]==='jsonb'&&v!==null?JSON.stringify(v):v);
+    const v=await db.transaction(async tx=>{
+      await tx.exec('set local role '+(method==='chips_ready'?'authenticated':'service_role'));
+      if(method==='chips_ready')await tx.query("select set_config('request.jwt.claim.sub',$1,true)",[actor]);
+      return (await tx.query('select public.'+method+'('+placeholders.join(',')+') v',bindings)).rows[0].v;
+    });
+    return {ok:true,json:async()=>v};
+  });
+  const start=repo.start;
+  repo.start=(id,spec,state)=>{
+    const deck=[...DECK].sort((a,b)=>Number(!!pointsIn([a])||a==='JK')-Number(!!pointsIn([b])||b==='JK'));
+    state.round.hands=members.map((_,i)=>sortHand(deck.slice(i*10,i*10+10)));state.round.kitty=deck.slice(50);
+    state.gameRecord=beginGameRecord(state.round,state.bots,state.models);
+    return start(id,spec,state);
+  };
+  const spec={handId,room:'VAULT1',host:members[0],seats:members,names:members.map((_,i)=>'PRIVATE'+i),
+    models:members.map(()=>'astra_62_v4_1'),firstSeat:0,rules:{doubleMisdeal:true}};
+  for(const u of members){actor=u;await operateHand({...spec,op:'ready'},u,repo,now);}
+  await operateHand({...spec,op:'start'},members[0],repo,now);
+  let finalRow, time=now;
+  for(let i=0;i<80;i++){
+    const row=await repo.read(handId),r=row.state.round;
+    if(r.result){finalRow=row;break;}
+    const a=i===0?{type:'misdeal',dealNo:r.dealNo}:r.phase==='bid'?{type:'bid',suit:'N',points:20}:
+      r.phase==='discard'?{type:'prepare',cards:r.hands[r.turn].slice(0,3),friend:{kind:'none'}}:
+      {type:'play',...legalPlays(r,r.hands[r.turn])[0]};
+    time+=i===1?5000:1;
+    await operateHand({op:'act',handId,revision:row.revision,action:a},members[r.turn],repo,time);
+  }
+  assert.ok(finalRow?.settled);assert.equal(finalRow.state.round.result.misdealDoubles,1);
+  const ledger=await db.query("select user_id,delta::text from mighty_private.chip_entries where kind='settlement' and hand_id=$1",[handId]);
+  assert.equal(ledger.rows.length,5);
+  for(const e of ledger.rows){
+    const memberHall=await call('mine',e.user_id),score=Number(e.delta);
+    signedUser=e.user_id;
+    assert.deepEqual(await read({op:'save',handId},true),{ok:true});
+    const privateFrame=(await read({op:'replay',handId},true)).record, seat=members.indexOf(e.user_id);
+    assert.equal(privateFrame.steps[0].hands[seat].length,10);
+    if(seat===finalRow.state.round.result.declarer)assert.equal(privateFrame.steps.at(-1).kitty.length,3);
+    if(score>0){
+      const best=memberHall.top[0];assert.equal(best.handId,handId);assert.equal(best.settledScore,e.delta);
+      assert.equal(Number(best.score),score/2);
+      const pub2=(await read({op:'public-replay',entryId:best.entryId})).record;
+      assert.equal(pub2.seat,0);assert.ok(pub2.steps.every(step=>step.seat===0));
+      assert.deepEqual(pub2.names,members.map((_,i)=>'플레이어 '+(i+1)));
+      const isWinner=i=>+ledger.rows.find(e=>e.user_id===members[i]).delta>0;
+      assert.deepEqual(pub2.winnerNames,members.map((_,i)=>!isWinner(i)?null:i===0||i===2?'플레이어 '+(i+1):'공개별명'+i));
+      const summary=(await call('hall')).rows.find(r=>r.entryId===best.entryId);
+      assert.equal(summary.nickname,pub2.winnerNames[seat]);
+      assert.equal(pub2.steps.filter(s=>s.event.type==='deal').length,2);
+      assert.equal(pub2.steps.filter(s=>s.event.type==='play').length,50);
+      const data=JSON.stringify(pub2);
+      for(const secret of [...members,handId,'PRIVATE','qa@example.invalid'])assert.ok(!data.includes(secret));
+      assert.ok(pub2.steps.every(s=>!s.event.hand&&!s.event.cards&&s.hands.every(h=>h===null)&&s.kitty===null&&s.discarded===null));
+    }else assert.equal(memberHall.top.length,0);
+  }
+  console.log('PASS replay vault migrations, automatic rank/backfill, normalization, eligibility, scope, private/public references, bookmark quotas, deletion and grants');
+}finally{await db.close();}

@@ -1,4 +1,5 @@
-import {botObservation, DEFAULT_RULES, legalPlays, validateRules} from './engine.js';
+import {botObservation, legalPlays} from './engine.js';
+import {DEFAULT_TABLE_RULES as DEFAULT_RULES,validateTableRules as validateRules} from './table-deal.js';
 import {applyAction, canDeclareSetting, concealNextDeal, createGame, getTableBotObservation, getView, getSpectatorView, resolveSetting} from './table-deal.js';
 import {jokerWasPlayed, withJokerStatus} from './table-joker.js';
 import {shouldDeclareSetting} from './bot-setting.js';

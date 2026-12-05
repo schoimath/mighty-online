@@ -12,7 +12,7 @@ import {hostBackups, validBackup} from './host-transfer.js';
 import {chatText, setupChat} from './chat.js';
 import {createRoomChatStore} from './room-chat-store.js';
 import {createRoomChatRelay} from './room-chat-relay.js';
-import {DEFAULT_RULES} from './engine.js';
+import {DEFAULT_TABLE_RULES as DEFAULT_RULES} from './table-deal.js';
 import {modelLabel, modelSettings, modelSummary, roomModelOption} from './model-picker.js';
 import {VERSION} from './release.js';
 import {rememberRoom, roomPreferences} from './room-preferences.js';
@@ -21,7 +21,9 @@ import {setupChipLeaderboard} from './chip-leaderboard.js';
 import {setupAccountUI} from './account-ui.js';
 import {createPersonalReplayRecorder} from './personal-replay-recorder.js';
 import {createLocalReplayLibrary, openLocalReplayLibrary, closeLocalReplayLibrary} from './local-replay-library.js';
-import {openPersonalReview} from './practice-review-ui.js';
+import {openPersonalReview,openPublicReview} from './practice-review-ui.js';
+import {createReplayVault} from './replay-vault-client.js';
+import {openReplayVault,closeReplayVault} from './replay-vault-ui.js';
 import {accountIdValid, callChipService, chipManifest, consentWindow, followChipHand, offeredSeat} from './chip-play.js';
 
 const $ = id => document.getElementById(id);
@@ -97,19 +99,16 @@ const localReplays = createLocalReplayLibrary();
 const personalRecorder = createPersonalReplayRecorder(localReplays,replayOwner,() =>
   toast('기기 저장 공간에 리플레이를 남기지 못했어요. 브라우저 저장 설정과 남은 공간을 확인해 주세요.'));
 let personalDialog = null;
-$('local-replays-btn').onclick = async () => {
-  const owner = replayOwner();
-  if (!owner) { accountUI.open('로그인하면 이 브라우저에 저장한 내 대국을 다시 볼 수 있어요.'); return; }
-  await personalRecorder.flush();
-  if (owner !== replayOwner()) return;
-  openLocalReplayLibrary(localReplays,replayOwner,record => {
-    if (owner !== replayOwner() || personalDialog?.open) return;
+const replayVault=createReplayVault(accountClient);
+function showSavedReview(record,owner,publicAllowed=false) {
+    const publicView=record?.kind==='official-public';
+    if (owner!==replayOwner() || (publicView ? !publicAllowed : !owner) || personalDialog?.open) return;
     const portal = document.createElement('div');
     portal.className = 'g-screen';
     portal.style.display = 'contents';
     document.body.append(portal);
     try {
-      const dialog = openPersonalReview(portal,record);
+      const dialog = publicView ? openPublicReview(portal,record) : openPersonalReview(portal,record);
       if (!dialog) { toast('이 리플레이를 열 수 없어요.'); portal.remove(); return; }
       personalDialog = dialog;
       dialog.addEventListener('close',() => {
@@ -120,6 +119,22 @@ $('local-replays-btn').onclick = async () => {
       portal.remove();
       toast('이 리플레이를 열 수 없어요.');
     }
+}
+function showReplayVault(start) {
+  const owner=replayOwner();
+  return openReplayVault({vault:replayVault,getOwner:replayOwner,start,
+    onReview:record=>showSavedReview(record,owner,true),
+    onLogin:()=>accountUI.open('로그인하면 내 최고 5판과 계정 보관함을 볼 수 있어요.')});
+}
+$('hall-replays-btn').onclick=()=>showReplayVault('hall');
+$('local-replays-btn').onclick = async () => {
+  const owner = replayOwner();
+  if (!owner) { accountUI.open('로그인하면 이 브라우저에 저장한 내 대국을 다시 볼 수 있어요.'); return; }
+  await personalRecorder.flush();
+  if (owner !== replayOwner()) return;
+  openLocalReplayLibrary(localReplays,replayOwner,record=>showSavedReview(record,owner),{
+    bookmark:(account,handId)=>replayVault.bookmark(account,handId),openBookmarks:()=>showReplayVault('bookmarks'),
+    savedIds:async account=>(await replayVault.mine(account)).bookmarks.map(row=>row.handId)
   });
 };
 const nextRound = createNextRoundTimer({
@@ -209,6 +224,7 @@ function onAccount(state) {
   const id = state.user?.id ?? null;
   if (id === lastAccount) return;
   personalDialog?.close();
+  closeReplayVault();
   closeLocalReplayLibrary();
   personalRecorder.forget();
   clearTimeout(activeTimer);
@@ -630,7 +646,7 @@ window.addEventListener('pageshow', event => {
 function activeRules() {
   if (!snapshot) return DEFAULT_RULES;
   // Rooms hosted by the earlier version always start the auction at 13.
-  return snapshot.game?.rules ?? snapshot.rules ?? {...DEFAULT_RULES, minBid:13};
+  return snapshot.game?.rules ?? snapshot.rules ?? {...DEFAULT_RULES, minBid:13, doubleMisdeal:false};
 }
 
 function rulesSummary(rules) {
@@ -639,6 +655,7 @@ function rulesSummary(rules) {
     <div><dt>초구 프렌드 가능</dt><dd data-rule-value="allowFirstFriend">${rules.allowFirstFriend ? '허용' : '미허용'}</dd></div>
     <div><dt>초구 조커콜 효력</dt><dd data-rule-value="allowFirstJokerCall">${rules.allowFirstJokerCall ? '효력 있음' : '효력 없음'}</dd></div>
     <div><dt>막구 조커 효력</dt><dd data-rule-value="allowLastJoker">${rules.allowLastJoker ? '효력 있음' : '효력 없음'}</dd><dd class="rule-detail">마지막 트릭 조커가 기루다를 이김</dd></div>
+    <div><dt>딜미스 배수</dt><dd data-rule-value="doubleMisdeal">${rules.doubleMisdeal ? '켜짐' : '꺼짐'}</dd></div>
   </dl>`;
 }
 
@@ -646,7 +663,8 @@ const tableRules = [
   ['minBid', '최저 공약', '경매에서 처음 부를 수 있는 점수'],
   ['allowFirstFriend', '초구 프렌드 가능', '첫 트릭의 승자를 프렌드로 지정'],
   ['allowFirstJokerCall', '초구 조커콜 효력', '첫 트릭부터 조커콜 선언'],
-  ['allowLastJoker', '막구 조커 효력', '마지막 트릭 조커가 기루다를 이김']
+  ['allowLastJoker', '막구 조커 효력', '마지막 트릭 조커가 기루다를 이김'],
+  ['doubleMisdeal', '딜미스 배수', '딜미스 선언마다 다음 정산이 2배가 됩니다. 전원 패스는 배수를 바꾸지 않습니다.']
 ];
 
 function ruleEditor(rules, {room = false, editable = true} = {}) {
@@ -655,7 +673,7 @@ function ruleEditor(rules, {room = false, editable = true} = {}) {
     const attributes = `name="${key}" aria-label="${title}"${room ? ' aria-describedby="' + noteId + '"' : ''}`;
     let control;
     if (!editable) {
-      const [off, on] = key === 'allowFirstFriend' ? ['미허용','허용'] : ['효력 없음','효력 있음'];
+      const [off, on] = key === 'doubleMisdeal' ? ['꺼짐','켜짐'] : key === 'allowFirstFriend' ? ['미허용','허용'] : ['효력 없음','효력 있음'];
       const value = key === 'minBid' ? escape(rules[key]) + '점' : (rules[key] ? on : off);
       control = `<span class="room-rule-value" data-rule-value="${key}">${value}</span>`;
     } else if (key === 'minBid') {
@@ -701,7 +719,8 @@ function readRules(container) {
     minBid: Number(container.querySelector('[name="minBid"]').value),
     allowFirstFriend: container.querySelector('[name="allowFirstFriend"]').checked,
     allowFirstJokerCall: container.querySelector('[name="allowFirstJokerCall"]').checked,
-    allowLastJoker: container.querySelector('[name="allowLastJoker"]').checked
+    allowLastJoker: container.querySelector('[name="allowLastJoker"]').checked,
+    doubleMisdeal: container.querySelector('[name="doubleMisdeal"]').checked
   };
 }
 

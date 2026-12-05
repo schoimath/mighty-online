@@ -29,6 +29,7 @@ function result(r) {
       (r.friend !== null && !seat(r.friend)) || typeof r.won !== 'boolean') return null;
   const s = r.setting;
   return {won:r.won, points:r.points, target:r.target, declarer:r.declarer, friend:seat(r.friend) ? r.friend : null,
+    ...(Number.isSafeInteger(r.misdealDoubles) && r.misdealDoubles > 0 ? {misdealDoubles:r.misdealDoubles} : {}),
     ...(s && typeof s.success === 'boolean' ? {setting:{success:s.success, ...(seat(s.claimant) ? {claimant:s.claimant} : {}),
       ...(small(s.remainingTricks,10) ? {remainingTricks:s.remainingTricks} : {}),
       ...(small(s.remainingPoints,20) ? {remainingPoints:s.remainingPoints} : {}),
@@ -120,7 +121,11 @@ export function appendPersonalReplay(previous, receipt, now = Date.now()) {
   const save = () => {
     if (!steps.length) return previous ?? null;
     if (previous && steps.length === past.length && partial === previous.partial && receipt.revision === previous.revision) return previous;
+    const settledScore = g.phase === 'result'
+      ? (receipt.mySettlementSeat === g.seat && Number.isSafeInteger(receipt.myDelta) ? receipt.myDelta : receipt.deltas?.[g.seat])
+      : null;
     return {kind:'official-personal',format:1,handId:receipt.handId,seat:g.seat,
+      ...(Number.isSafeInteger(settledScore) ? {settledScore} : {}),
       names:previous?.names ?? five(i => typeof receipt.names?.[i] === 'string' ? receipt.names[i].slice(0,100) : (i+1)+'번 자리'),
       firstSeen:previous?.firstSeen ?? stamp,updatedAt:Math.max(previous?.updatedAt ?? stamp,stamp),revision:receipt.revision,
       status:steps.at(-1).event.type === 'result' ? 'complete' : 'recording',partial,steps};

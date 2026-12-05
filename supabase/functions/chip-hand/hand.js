@@ -1,4 +1,4 @@
-import {validateRules} from '../../../engine.js';
+import {validateTableRules as validateRules} from '../../../table-deal.js';
 import {applyAction, canDeclareSetting, concealNextDeal, createGame, getSpectatorView, getTableBotObservation, getView, resolveSetting} from '../../../table-deal.js';
 import {analyzeSetting} from '../../../table-claim.js';
 import {shouldDeclareSetting} from '../../../bot-setting.js';
@@ -38,9 +38,13 @@ function manifestOf(request) {
   check(request.rankedAI === undefined || request.rankedAI === 1, 'AI 선수 참가 방식을 확인해 주세요.');
   check(request.seriesRoster === undefined || (request.seriesRoster === 1 && request.rankedAI === 1 && series),
     '경기별 AI 배정 정보를 확인해 주세요.');
+  const rules = validateRules(request.rules);
+  // Old clients never saw this option. Preserve their consent digest and their
+  // original stake. Current table clients always send the explicit boolean.
+  if (request.rules?.doubleMisdeal === undefined) delete rules.doubleMisdeal;
   // Keep default settings out of the hash so existing signed-off tables can start.
   return {host:host.toLowerCase(), room, seats:normalized, names:names.map(n => n.trim()),
-    models, rules:validateRules(request.rules), firstSeat, ...(pace === 'normal' ? {} : {pace}),
+    models, rules, firstSeat, ...(pace === 'normal' ? {} : {pace}),
     ...(request.autoPlay === false ? {autoPlay:false} : {}), ...(series ? {series} : {}),
     ...(request.rankedAI === 1 ? {rankedAI:1} : {}), ...(request.seriesRoster === 1 ? {seriesRoster:1} : {})};
 }
@@ -107,7 +111,7 @@ function createState(spec, manifest, now) {
     ...(spec.rankedAI === 1 ? {rankedAI:1} : {}),
     ...(spec.seriesRoster === 1 ? {seriesRoster:1} : {}),
     ...(spec.series ? {series:spec.series} : {}),
-    round:createGame({firstSeat:spec.firstSeat, rules:spec.rules}), bots:spec.seats.map(id => id === null),
+    round:createGame({firstSeat:spec.firstSeat,rules:{...spec.rules,doubleMisdeal:spec.rules.doubleMisdeal === true}}), bots:spec.seats.map(id => id === null),
     thinkingTime:spec.seats.map(id => id ? THINKING_TIME_MS : 0),
     history:Array.from({length:5}, () => []), memory:Array(5).fill(null), dueAt:null};
   state.gameRecord = beginGameRecord(state.round, state.bots, state.models);

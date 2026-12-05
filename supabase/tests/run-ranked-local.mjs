@@ -32,10 +32,11 @@ try {
   await msql('20261204140542_ranked_ai_players.sql');
   const seriesMigration=names.filter(f=>f>'20261204140542_ranked_ai_players.sql' && /series|roster/.test(f));
   for(const file of seriesMigration.sort())await msql(file);
+  await msql(names.find(f=>f.endsWith('_wide_misdeal_settlement.sql')));
   assert.deepEqual(await one('select jsonb_object_agg(nickname,balance) v from mighty_private.virtual_leaderboard_profiles'),before);
   if(!process.argv.includes('--engine-only')){
     for(const test of ['chips','public_chip_leaderboard','personal_chip_rank','chip_leaderboard_top_20','ranked_ai_players',
-        ...(seriesMigration.length?['series_ai_roster']:[])]){
+        ...(seriesMigration.length?['series_ai_roster']:[]),'wide_misdeal_settlement']){
       await db.exec(await readFile(new URL(test+'.sql',import.meta.url),'utf8'));
       console.log('PASS',test);
     }

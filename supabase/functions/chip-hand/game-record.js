@@ -57,6 +57,7 @@ export function recordAcceptedMove({gameRecord:record,round,bots}, oldDealNo, se
   if (round.result) {
     const {won,points,target,declarer,friend:friendSeat,setting} = round.result;
     record.result = {won,points,target,declarer,friend:friendSeat,contract:contract(round.bid),scores:[...round.scores],
+      ...(round.result.misdealDoubles ? {misdealDoubles:round.result.misdealDoubles} : {}),
       deltas:settlements(round.result,round.bid.suit,record.scoring)};
     if (setting) record.result.setting = {success:setting.success, claimant:setting.claimant, remainingTricks:setting.remainingTricks,
       remainingPoints:setting.remainingPoints,line:setting.line.map(play)};

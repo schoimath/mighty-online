@@ -1,4 +1,4 @@
-import {DEFAULT_RULES} from '../engine.js';
+import {DEFAULT_TABLE_RULES as DEFAULT_RULES} from '../table-deal.js';
 import {applyAction, createGame, eligibleMisdealPoints, getTableBotObservation} from '../table-deal.js';
 import {roundScoringVersion, settlements} from '../table-scoring.js';
 import {rngFor} from './game.js';

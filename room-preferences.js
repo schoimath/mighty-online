@@ -1,4 +1,4 @@
-import {DEFAULT_RULES, validateRules} from './engine.js';
+import {DEFAULT_TABLE_RULES as DEFAULT_RULES,validateTableRules as validateRules} from './table-deal.js';
 import {commonModelChoice, isSelectableModel, modelForNewHand} from './lab/table-agents.js';
 import {normalizeGameSpeed} from './table-timing.js';
 

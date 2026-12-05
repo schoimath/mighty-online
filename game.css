@@ -268,6 +268,15 @@ html:has(.g-practice-review[open]) { overflow: hidden; scrollbar-gutter: auto; }
 .g-table-symbol { font: 45px/1 Georgia, serif; color: #d6c6957a; }
 .g-table-center small, .g-table-center > span:last-child:not(.g-table-symbol) { font-size: .8rem; color: #c0d1b6; }
 .g-table-center strong { font-size: 1.05rem; font-weight: 650; color: #f1ebd5; }
+.g-center-settlement { display: grid; justify-items: center; padding: 2px 3px; line-height: 1.15; }
+.g-center-settlement > strong { color: #fbf2d2; font-size: clamp(1.12rem,4.7cqi,1.8rem); font-weight: 720; }
+.g-center-settlement > strong b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.g-center-settlement[data-won="true"] > strong { color: #daf5c3; }
+.g-center-settlement[data-won="false"] > strong { color: #ffd3c9; }
+.g-center-settlement small { margin-top: 2px; }
+.g-misdeal-factor { padding: 2px 7px; border: 1px solid #b8a46f; border-radius: 12px; color: #ffdfa3; font-size: .76rem; white-space: nowrap; }
+.g-felt[data-phase="result"] .g-table-center:has(.g-setting-line li:nth-child(6)) .g-center-settlement { display:flex; align-items:baseline; gap:4px; }
+.g-felt[data-phase="result"] .g-table-center:has(.g-setting-line li:nth-child(6)) .g-center-settlement > strong { font-size: 1.05rem; }
 .g-setting-compat { display: grid; gap: 4px; line-height: 1.4; }
 .g-sweep {
   --sweep-ink: #ffe3a1; --sweep-light: #ffecc2; --sweep-glow: #ebc45e34;
@@ -546,6 +555,9 @@ html:has(.g-practice-review[open]) { overflow: hidden; scrollbar-gutter: auto; }
 .g-setting-line ol:has(li:nth-child(6)) {
   --setting-card-limit: clamp(30px, calc((var(--center-height) - 116px) * .355), 52px);
   max-width: calc(5 * var(--setting-card-limit) + 4 * var(--setting-gap)); margin-inline: auto;
+}
+.g-felt:has(.g-center-settlement) .g-setting-line ol:has(li:nth-child(6)) {
+  --setting-card-limit: clamp(23px, calc((var(--center-height) - 150px) * .34), 46px);
 }
 .g-setting-line li {
   display: grid; justify-items: center; gap: 2px;

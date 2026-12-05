@@ -763,6 +763,7 @@ test('table pace binds non-default consent and schedules AI turns, keeping the n
   const spec = {...game, firstSeat:2};
   const oldSpec = {host,room:spec.room,seats:spec.seats,names:spec.names,models:spec.models,
     rules:validateRules(spec.rules),firstSeat:spec.firstSeat};
+  delete oldSpec.rules.doubleMisdeal;
   const oldDigest = Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(oldSpec)))).toString('hex');
   for (const [pace,openingMs] of [['slow',2610],['normal',1800],['fast',1170]]) {
     const t = table();

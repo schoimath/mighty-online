@@ -101,6 +101,10 @@ function reconstruct(v, draw, rng, withHistory) {
   const firstSeat = v.bidHistory[0].seat;
   // The constructor initializes counters. All shuffled cards are replaced *before* the first observation.
   const state = createGame({firstSeat,rules:v.rules,random:rngFor(17)});
+  // The archived engine normalizes its original four rules. Preserve a live
+  // table's announced stake during reconstruction; leave old observations exact.
+  if (typeof v.rules.doubleMisdeal === 'boolean') state.rules.doubleMisdeal = v.rules.doubleMisdeal;
+  if (Number.isSafeInteger(v.misdealCount)) state.misdealCount = v.misdealCount;
   Object.assign(state,{hands:opening.map(sortHand), kitty, dealNo:v.dealNo});
   const histories = Array.from({length:5}, () => []);
   function step(seat, action, apply = applyAction) {

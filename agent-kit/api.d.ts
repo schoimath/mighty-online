@@ -16,8 +16,9 @@ export type Action =
   | ({type:'friend'} & Call)
   | ({type:'play'} & Play);
 export interface Observation {
+  misdealCount?:number;
   phase:'bid'|'discard'|'friend'|'play'; seat:Seat; turn:Seat; dealNo:number;
-  rules:{minBid:number; allowFirstFriend:boolean; allowFirstJokerCall:boolean; allowLastJoker:boolean};
+  rules:{minBid:number; allowFirstFriend:boolean; allowFirstJokerCall:boolean; allowLastJoker:boolean; doubleMisdeal:boolean};
   hand:Card[]; counts:number[]; passed:boolean[]; bid:({seat:Seat} & Contract)|null;
   bidHistory:({seat:Seat; pass:true}|({seat:Seat} & Contract))[];
   declarer:Seat|null; friendKnown:boolean; friend:Seat|null; call:Call|null;
@@ -61,7 +62,7 @@ export interface StrategyChoices {
   friend:Pick<Observation['choices'], 'friends'>;
 }
 export type StrategyObservations<S extends StrategySituation = StrategySituation> =
-  Pick<ObservationV2, 'seat'|'firstSeat'|'dealNo'|'hand'|'counts'|'passed'|'bid'|'bidHistory'|
+  Pick<ObservationV2, 'seat'|'firstSeat'|'dealNo'|'misdealCount'|'hand'|'counts'|'passed'|'bid'|'bidHistory'|
     'declarer'|'auctionContract'|'finalContract'|'knownKitty'|'discarded'> & {choices:StrategyChoices[S]};
 export type StrategyArguments = {
   [S in StrategySituation]:[R:StrategyRules, observations:StrategyObservations<S>, situation:S]
@@ -74,6 +75,7 @@ export interface StrategyOutputs {
 export type StrategyOutput = StrategyOutputs[StrategySituation];
 
 export interface PlayObservations {
+  misdealCount?:number;
   seat:Seat; hand:Card[];
   /** Only the declarer sees these cards. Both arrays are empty for all four other seats. */
   knownKitty:Card[]; discarded:Card[];

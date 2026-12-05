@@ -1,6 +1,7 @@
 import {mighty} from './engine.js';
 import {practiceReplayStep} from './practice-replay.js';
-import {seatPile} from './score-ui.js';
+import {seatPile,handOutcome} from './score-ui.js';
+import {settlements,TABLE_SCORING_VERSION,LEGACY_TABLE_SCORING_VERSION} from './table-scoring.js';
 import {cardFace, cardName, escapeHtml as esc, jokerCallBadge, mightyBadge, playedCardMarkup, suitInfo, tableHandOrder} from './table-card-face.js';
 
 const shortCard = card => card === 'JK' ? '★ 조커' : suitInfo[card[0]][0] + card.slice(1);
@@ -48,7 +49,7 @@ function cardList(label,cards) {
 }
 
 function reviewSeat(step,record,calls,offset) {
-  const seat = (step.seat + offset) % 5, player = name(record,seat), mine = seat === step.seat;
+  const seat = (step.seat + offset) % 5, player = name(record,seat), mine = seat === step.seat && record.kind !== 'official-public';
   const role = step.declarer === seat ? 'declarer' : step.friendKnown && step.friend === seat ? 'friend' :
     step.phase === 'result' ? 'opposition' : '';
   const won = step.event.type === 'play' && step.winner === seat;
@@ -86,8 +87,21 @@ function reviewBoard(step,record,calls) {
     const call = e.type === 'friend' ? callText(step.call,step.bid.suit) : '';
     const summary = e.type === 'deal' && Number.isInteger(e.firstSeat) ? name(record,e.firstSeat) + '부터 입찰' :
       e.type === 'result' ? eventText(step,record) : call || (step.bid && ['bid','pass'].includes(e.type) ? bidText(step.bid) + ' · ' + name(record,step.bid.seat) : stage(step));
-    center = '<div class="g-table-center review-board-event">' + (line?.length ? settingLine(line) :
-      '<span class="g-table-symbol" aria-hidden="true">♠</span><strong>' + esc(summary) + '</strong>') + '</div>';
+    const signedScore=score=> (score>0n?'+':'')+score.toLocaleString('ko-KR')+'점';
+    let myScore=null;
+    if(e.type==='result' && record.kind!=='official-public') {
+      const saved=record.settledScore;
+      if(Number.isSafeInteger(saved) || (typeof saved==='string' && /^-?\d+$/.test(saved))) myScore=BigInt(saved);
+      else if(step.result && step.bid && [TABLE_SCORING_VERSION,LEGACY_TABLE_SCORING_VERSION].includes(record.scoringVersion)) {
+        const calculated=settlements(step.result,step.bid.suit,record.scoringVersion)[step.seat];
+        if(Number.isSafeInteger(calculated))myScore=BigInt(calculated);
+      }
+    }
+    const outcome=myScore===null?null:handOutcome(step.result,step.seat,step.bid?.suit);
+    const points=outcome?'<div class="g-center-settlement" data-won="'+outcome.won+'" aria-label="내 정산 '+esc(signedScore(myScore))+'"><strong>'+
+      (outcome.won?'승리':'패배')+' <b>'+esc(signedScore(myScore))+'</b></strong></div>':'';
+    center = '<div class="g-table-center review-board-event">' + points + (line?.length ? settingLine(line) :
+      (points?'':'<span class="g-table-symbol" aria-hidden="true">♠</span>')+'<strong>' + esc(summary) + '</strong>') + '</div>';
   }
   const seats = Array.from({length:5},(_,offset) => reviewSeat(step,record,calls,offset)).join('');
   return `<section class="g-board review-board" aria-label="복기 게임 테이블"><div class="g-felt" data-phase="${esc(step.phase)}"><div class="g-felt-line"></div>${center}${trick}<div class="g-seats">${seats}</div></div></section>`;
@@ -108,6 +122,14 @@ function reviewHand(step) {
 }
 
 export function practiceReviewMarkup(step,record,showAll,calls = []) {
+  const publicView = record.kind === 'official-public';
+  if(publicView && step.event.type==='result' && step.result && Array.isArray(record.winnerNames)) {
+    const {won,declarer,friend}=step.result;
+    record={...record,names:record.names.map((anonymous,seat)=>{
+      const onSide=seat===declarer||seat===friend,name=record.winnerNames[seat];
+      return onSide===won && typeof name==='string' && name.trim()?name:anonymous;
+    })};
+  }
   const e = step.event, metric = (key,value) => `<span><small>${key}</small> ${esc(value)}</span>`;
   const contract = step.bid && metric(step.declarer == null ? '최고 공약' : '공약',bidText(step.bid) + ' · ' + name(record,step.declarer ?? step.bid.seat));
   const friend = step.call && metric('프렌드',callText(step.call,step.bid.suit) +
@@ -116,7 +138,7 @@ export function practiceReviewMarkup(step,record,showAll,calls = []) {
   const verdict = e.type === 'play' && Number.isInteger(step.winner)
     ? `<span class="review-winner" aria-label="트릭 승자 · ${esc(name(record,step.winner))} · ${step.trickPoints}점 획득">${esc(name(record,step.winner))} · ${step.trickPoints}점 획득</span>` : '';
   const status = `<header class="review-status review-event"><h3>${esc(eventText(step,record))}</h3>${e.assisted ? '<small>시간 초과로 AI가 선택</small>' : ''}${verdict}${tags ? '<div class="review-contract">' + tags + '</div>' : ''}</header>`;
-  const extra = showAll ? '<section class="review-other-hands review-hands"><h3>다른 자리의 손패</h3>' +
+  const extra = showAll && !publicView ? '<section class="review-other-hands review-hands"><h3>다른 자리의 손패</h3>' +
     Array.from({length:4},(_,i) => (step.seat+i+1)%5).map(seat => `<div class="review-other-hand" data-review-hand-seat="${seat}"><b>${esc(name(record,seat))}</b><span>${step.counts[seat]}장</span><div class="review-cards">${(step.hands[seat] ?? []).map(cardChip).join('')}</div></div>`).join('') + '</section>' : '';
   const observed = e.type === 'snapshot' ? (e.observedTricks ?? []).map(t =>
     '<div class="review-card-line"><span>' + esc(t.number + '트릭') + '</span><div>' +
@@ -124,8 +146,8 @@ export function practiceReviewMarkup(step,record,showAll,calls = []) {
     (Number.isInteger(t.winner) ? '<strong>' + esc(name(record,t.winner)) + ' 획득</strong>' : '') + '</div></div>').join('') : '';
   const bids = e.type === 'snapshot' && e.observedBids?.length ? '<div class="review-card-line"><span>공약 순서</span><div>' +
     e.observedBids.map(b => esc(name(record,b.seat) + ' ' + (b.type === 'pass' ? '패스' : bidText(b)))).join(' → ') + '</div></div>' : '';
-  const details = bids + observed + (e.type === 'misdeal' ? cardList('공개한 손패',e.hand) : '') + cardList('바닥패',step.kitty) + cardList('묻은 패',step.discarded);
-  return status + reviewBoard(step,record,calls) + reviewHand(step) + (details ? '<section class="review-details">' + details + '</section>' : '') + extra;
+  const details = bids + observed + (publicView ? '' : (e.type === 'misdeal' ? cardList('공개한 손패',e.hand) : '') + cardList('바닥패',step.kitty) + cardList('묻은 패',step.discarded));
+  return status + reviewBoard(step,record,calls) + (publicView ? '' : reviewHand(step)) + (details ? '<section class="review-details">' + details + '</section>' : '') + extra;
 }
 
 // Create a fresh dialog on each visit so the all-hands toggle never carries over.
@@ -135,6 +157,11 @@ export function openPracticeReview(container,record,onOpen) {
 
 export function openPersonalReview(container,record,onOpen) {
   if (record?.kind !== 'official-personal' || record.format !== 1 || record.status !== 'complete') return;
+  return openReview(container,record,onOpen,false);
+}
+
+export function openPublicReview(container,record,onOpen) {
+  if (record?.kind !== 'official-public' || record.format !== 1 || record.status !== 'complete') return;
   return openReview(container,record,onOpen,false);
 }
 
@@ -152,7 +179,7 @@ function openReview(container,record,onOpen,practice) {
   const dialog = document.createElement('dialog');
   dialog.className = 'modal g-practice-review';
   dialog.setAttribute('aria-labelledby','practice-review-title');
-  dialog.innerHTML = `<header class="review-head"><div><small>${practice ? '연습 대국' : '정식 대국 · 내 자리 시점'}</small><h2 id="practice-review-title">이 판 복기</h2></div><button type="button" data-review-close>${practice ? '결과로' : '목록으로'}</button></header>
+  dialog.innerHTML = `<header class="review-head"><div><small>${practice ? '연습 대국' : record.kind === 'official-public' ? '명예의 전당 · 공개 복기' : '정식 대국 · 내 자리 시점'}</small><h2 id="practice-review-title">이 판 복기</h2></div><button type="button" data-review-close>${practice ? '결과로' : '목록으로'}</button></header>
     <div class="review-tools"><label>장면 이동 <select data-review-jump>${jumps.map(([i,s]) => '<option value="' + i + '">' + esc(s) + '</option>').join('')}</select></label>
     ${practice ? '<label class="review-vision" title="다섯 자리의 손패와 덮인 점수 카드를 함께 봅니다."><input type="checkbox" data-review-all aria-description="선택하면 다섯 자리의 손패와 덮인 점수 카드까지 보입니다."> 모두의 패 보기</label>' : record.partial ? '<small>일부 장면만 저장된 판입니다.</small>' : ''}</div>
     <div class="review-scroll"><div class="review-body"></div></div>

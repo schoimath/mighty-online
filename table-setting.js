@@ -31,6 +31,7 @@ function finishSetting(state, claimant, success, friendTrick = []) {
   state.turn = null;
   state.friendKnown = true;
   state.result = {won:points >= state.bid.points, points, target:state.bid.points, declarer, friend,
+    ...(state.rules?.doubleMisdeal === true && state.misdealCount > 0 ? {misdealDoubles:state.misdealCount} : {}),
     setting:{success, ...(success ? {claimant} : {}), remainingTricks, remainingPoints:remaining.length}};
   return state;
 }

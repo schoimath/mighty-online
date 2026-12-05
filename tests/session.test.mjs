@@ -642,7 +642,7 @@ test('host room rules are shared before play, frozen for a round and reusable on
   const original = session.view(1);
   original.rules.minBid = 13;
   assert.equal(session.view(0).rules.minBid, 14);
-  const rules = {minBid: 20, allowFirstFriend: false, allowFirstJokerCall: true, allowLastJoker: true};
+  const rules = {minBid: 20, allowFirstFriend: false, allowFirstJokerCall: true, allowLastJoker: true, doubleMisdeal:false};
   session.setRules(rules);
   session.setRules({minBid: 19});
   assert.equal(rules.minBid, 20);

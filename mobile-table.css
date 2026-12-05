@@ -205,6 +205,21 @@
   .g-felt:is([data-phase="play"], [data-phase="result"]) {
     --center-height: 148px;
   }
+  .g-felt[data-phase="result"] .g-table-center:has(.g-setting-line) { padding: 0; gap: 0; }
+  .g-felt[data-phase="result"] .g-table-center:has(.g-setting-line) .g-center-settlement { display:flex; gap:4px; align-items:baseline; padding:0; }
+  .g-felt[data-phase="result"] .g-center-settlement strong { font-size: 1rem; }
+  .g-felt[data-phase="result"] .g-setting-line { --setting-card-limit: 30px; }
+  .g-felt[data-phase="result"] .g-setting-line ol:has(li:nth-child(6)) { --setting-card-limit: 20px; }
+  .g-felt[data-phase="result"] .g-setting-line ol:has(li:nth-child(6)) {
+    display:grid; grid-template-columns: repeat(5,minmax(0,1fr)); width:min(100%,145px); max-width:none;
+  }
+  .g-felt[data-phase="result"] .g-setting-line ol:has(li:nth-child(6)) li {
+    width:100%; grid-template-rows: 9px 22px 8px; align-content:start;
+  }
+  .g-felt[data-phase="result"] .g-setting-line ol:has(li:nth-child(6)) li > small { font-size:9px; line-height:9px; }
+  .g-felt[data-phase="result"] .g-setting-line ol:has(li:nth-child(6)) .g-setting-card { width:17px; height:22px; }
+  .g-felt[data-phase="result"] .g-setting-line ol, .g-felt[data-phase="result"] .g-setting-line li { row-gap: 0; }
+  .g-felt[data-phase="result"] .g-setting-line h2 { margin: 0; font-size:.8rem; }
 }
 
 @media (orientation: landscape) and (max-width: 729px),

@@ -175,7 +175,7 @@ export function closeLocalReplayLibrary() {
   if (activeDialog?.open) { activeDialog.close(); activeDialog.remove(); activeDialog=null; }
 }
 
-export async function openLocalReplayLibrary(library,getAccountId,onReview) {
+export async function openLocalReplayLibrary(library,getAccountId,onReview,accountStore) {
   closeLocalReplayLibrary();
   const owner = accountKey(getAccountId());
   const el = (tag,cls,text) => {
@@ -194,12 +194,14 @@ export async function openLocalReplayLibrary(library,getAccountId,onReview) {
   const close=button('close-icon','×',()=>d.close()); close.setAttribute('aria-label','닫기');
   const main=el('div','modal-inner'), title=el('h2',null,'내 대국 다시 보기');
   title.id='local-replay-library-heading';
-  const intro=el('p','replay-library-intro','이 브라우저로 참가한 정식 대국을 복기할 수 있어요. 기기나 브라우저를 바꾸면 목록이 달라집니다.');
+  const intro=el('p','replay-library-intro','이 브라우저에서 참가한 정식 대국입니다. 계속 간직하고 싶은 판은 계정에 보관해 다른 기기에서도 볼 수 있어요.');
   const message=el('p','replay-library-status'); message.setAttribute('role','status');
   const toolbar=el('div','replay-library-tools'), list=el('ol','replay-library-entries');
   const actions=el('div','replay-library-bottom'), confirm=el('div','replay-library-confirm');
   confirm.hidden=true; confirm.setAttribute('role','group'); confirm.setAttribute('aria-label','삭제 확인');
   let rows=[], shown=30, busy=false, confirmation=null;
+  const savedIds=new Set();
+  let savedVersion=0;
   const valid=()=> {
     if (!d.open) return false;
     if (accountKey(getAccountId())===owner && activeDialog===d) return true;
@@ -258,12 +260,42 @@ export async function openLocalReplayLibrary(library,getAccountId,onReview) {
       });
       const del=button('replay-library-delete','삭제',()=>ask(h,del));
       for (const [b,verb] of [[open,'복기'],[del,'삭제']]) b.setAttribute('aria-label',date.textContent+' 대국 '+verb);
-      row.append(info,open,del); fragment.append(row);
+      const buttons=el('div','vault-actions');
+      buttons.append(open);
+      if(accountStore){
+        const save=button('plain-button','계정에 보관',async()=>{
+          if(!valid()||busy)return;
+          busy=true;save.disabled=true;
+          try {
+            await accountStore.bookmark(owner,h.handId);
+            if(valid()){savedVersion++;savedIds.add(h.handId);save.textContent='보관됨';message.textContent='계정 보관함에 저장했어요.';}
+          } catch(e) {
+            if(valid()){message.textContent=e?.message || '계정에 보관하지 못했어요.';save.disabled=false;}
+          } finally {busy=false;}
+        });
+        save.dataset.bookmarkHand=h.handId;
+        if(savedIds.has(h.handId)){save.disabled=true;save.textContent='보관됨';}
+        buttons.append(save);
+      }
+      buttons.append(del);row.classList.add('vault-row');row.append(info,buttons); fragment.append(row);
     }
     list.replaceChildren(fragment);
     toolbar.replaceChildren(el('span',null,'저장된 대국 '+rows.length+'판'),clear);
     toolbar.hidden=!rows.length; list.hidden=!rows.length; more.hidden=rows.length<=shown;
     more.textContent='더 보기 ('+Math.min(30,Math.max(0,rows.length-shown))+'판)';
+  }
+  async function refreshBookmarks(){
+    const version=++savedVersion;
+    if(!owner || !accountStore?.savedIds) return;
+    try {
+      const ids=await accountStore.savedIds(owner);
+      if(!valid() || savedVersion!==version)return;
+      savedIds.clear();for(const id of ids)savedIds.add(id);
+      for(const save of list.querySelectorAll('[data-bookmark-hand]')){
+        save.disabled=savedIds.has(save.dataset.bookmarkHand);
+        save.textContent=save.disabled?'보관됨':'계정에 보관';
+      }
+    } catch { /* This device's replays are still usable when the account server is offline. */ }
   }
   async function refresh() {
     if (!valid()) return;
@@ -273,10 +305,15 @@ export async function openLocalReplayLibrary(library,getAccountId,onReview) {
     message.textContent=library.storageUnavailable?.()?'이 브라우저의 저장 공간을 읽을 수 없어요. 현재 탭에 남은 기록만 표시됩니다.':
       rows.length?'':'아직 저장된 대국이 없어요. 이 브라우저에서 정식 대국을 끝내면 여기에 표시됩니다.';
   }
-  actions.append(more); main.append(close,title,intro,message,toolbar,list,actions,confirm); d.append(main);
+  actions.append(more);main.append(close,title,intro);
+  if(accountStore && owner)main.append(button('device-replays-btn','계정 보관함 열기',()=>{
+    if(valid())accountStore.openBookmarks()?.addEventListener('close',()=>{if(valid())refreshBookmarks();},{once:true});
+  }));
+  main.append(message,toolbar,list,actions,confirm); d.append(main);
   d.addEventListener('close',()=>{ if(activeDialog===d) activeDialog=null; d.remove(); },{once:true});
   document.body.append(d); d.showModal();
   if (!owner) { message.textContent='로그인하면 이 계정의 대국 기록을 볼 수 있어요.'; toolbar.hidden=true; more.hidden=true; return; }
   message.textContent='저장된 대국을 불러오고 있어요.'; toolbar.hidden=true; more.hidden=true;
+  void refreshBookmarks();
   await refresh();
 }

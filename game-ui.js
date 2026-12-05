@@ -1,5 +1,6 @@
 import {handOutcome, isCoveredSeat, scoreTable, seatPile, seatStanding, settingPenaltyPile, signedScore} from "./score-ui.js";
-import {DECK, DEFAULT_RULES, leadSuit, mighty, pointsIn} from "./engine.js";
+import {DECK, leadSuit, mighty, pointsIn} from "./engine.js";
+import {DEFAULT_TABLE_RULES as DEFAULT_RULES} from "./table-deal.js";
 import {preferredFriendCard} from "./friend-default.js";
 import {cardFace, cardName, escapeHtml, jokerCallBadge, mightyBadge, playedCardMarkup, rankNames, suitInfo, suitMark, tableHandOrder} from "./table-card-face.js";
 import {openPracticeReview} from "./practice-review-ui.js";
@@ -277,11 +278,17 @@ function sweepMarkup(kind, points) {
   </div>`;
 }
 
+function liveMisdealFactor(view) {
+  const n = view.misdealCount;
+  if (view.rules?.doubleMisdeal !== true || !Number.isSafeInteger(n) || n < 1) return '';
+  return n > 32 ? '×2^' + n : '×' + chipNumber.format(2 ** n);
+}
+
 function emptyTableMarkup(ui, nameAt) {
   const {view} = ui;
   if (view.phase === "result") {
-    const outcome = (ui.sweep ? sweepMarkup(ui.sweep, view.result.points) : "") + settingLineMarkup(view, nameAt);
-    if (outcome) return outcome;
+    return resultCenterMarkup(view, ui.options, ui.sweep) +
+      (ui.sweep ? sweepMarkup(ui.sweep, view.result.points) : "") + settingLineMarkup(view, nameAt);
   }
   if (view.phase === "bid" || view.phase === "discard") return leadingBidMarkup(view, nameAt);
   if (view.phase === "play" && view.trickNo < 10 && view.hand.length > 1 && view.seat === view.declarer && view.turn === view.seat && view.choices.canDeclareSetting === undefined) {
@@ -318,7 +325,7 @@ function moveKey(move) {
 function renderTrick(ui, nameAt) {
   const {view, root, playPending} = ui;
   const felt = root.querySelector(".g-felt");
-  const moves = playPending ? [...view.trick, playPending.move] : view.trick;
+  const moves = view.phase === "result" ? [] : playPending ? [...view.trick, playPending.move] : view.trick;
   const trick = felt.querySelector(".g-trick");
   const center = felt.querySelector(".g-table-center");
   center.hidden = moves.length > 0;
@@ -812,6 +819,33 @@ function minutesAndSeconds(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+function roundSettlement(view, options, sweep) {
+  const result = view.result, board = options.scoreboard;
+  const seat = options.settlementSeat ?? view.seat, chipDelta = options.chipDelta;
+  const outcome = handOutcome(result, seat, view.bid.suit, sweep);
+  const handDeltas = options.handDeltas, hasServerScores = hasHandDeltas(handDeltas);
+  const version = displayedScoringVersion(view, board, options.resumed || hasServerScores);
+  const contractReward = hasContractReward(version);
+  let net = outcome.role ? chipDelta : null;
+  if (outcome.role && net == null) {
+    if (hasServerScores) net = handDeltas[seat];
+    else if (contractReward) net = settlements(result, view.bid.suit, version)[seat];
+    else if (board?.members) {
+      const id = board.panelMemberIds?.[seat];
+      net = board.members.find(m => id == null ? m.seat === seat : m.id === id)?.lastDelta;
+    } else net = archivedSettlements(result, view.bid.suit)[seat];
+  }
+  return {board, seat, chipDelta, outcome, handDeltas, hasServerScores, version, contractReward, net};
+}
+
+export function resultCenterMarkup(view, options = {}, sweep = null) {
+  const {outcome, net} = roundSettlement(view, options, sweep);
+  if (!outcome.role) return '<div class="g-center-settlement"><strong>' + escapeHtml(outcome.title) + '</strong></div>';
+  const score = Number.isSafeInteger(net) ? signedScore(net) + '점' : '정산 중';
+  const tags = [view.bid.suit === 'N' && '노기', view.result.friend == null && '노프'].filter(Boolean);
+  return `<div class="g-center-settlement" data-won="${outcome.won}" aria-label="내 정산 · ${outcome.won ? '승리' : '패배'} ${score}"><strong>${outcome.won ? '승리' : '패배'} <b>${score}</b></strong>${tags.length ? '<small>'+tags.join(' · ')+'</small>' : ''}</div>`;
+}
+
 function resultControls(view, ui) {
   const result = view.result;
   const setting = result.setting;
@@ -820,29 +854,16 @@ function resultControls(view, ui) {
     <strong>세팅 ${setting.success ? "성공" : "실패"}</strong>
     <p>남은 ${escapeHtml(setting.remainingTricks)}개 트릭에 ${setting.remainingPoints
       ? `걸린 ${escapeHtml(setting.remainingPoints)}점은 ${recipient}에게 돌아갔어요.` : "점수 카드가 없었어요."}</p>${settingPenaltyPile(view)}</div>` : "";
-  const board = ui.options.scoreboard;
-  const chipDelta = ui.options.chipDelta;
-  const seat = ui.options.settlementSeat ?? view.seat;
-  const outcome = handOutcome(result, seat, view.bid.suit, ui.sweep);
-  const handDeltas = ui.options.handDeltas;
-  const hasServerScores = hasHandDeltas(handDeltas);
-  const version = displayedScoringVersion(view, board, ui.options.resumed || hasServerScores);
-  const contractReward = hasContractReward(version);
-  let net = chipDelta;
-  if (outcome.role && net == null) {
-    if (hasServerScores) net = handDeltas[seat];
-    else if (contractReward) net = settlements(result, view.bid.suit, version)[seat];
-    else if (board) net = board.members.find(m => m.seat === seat)?.lastDelta;
-    else net = archivedSettlements(result, view.bid.suit)[seat];
-  }
+  const {board, seat, chipDelta, outcome, handDeltas, hasServerScores, version, contractReward, net} = roundSettlement(view, ui.options, ui.sweep);
   let breakdown = "";
   if (contractReward) {
-    const {base, bonuses, unit} = settlementDetails(result, view.bid.suit, version);
+    const {base, bonuses, unit, misdealDoubles, misdealMultiplier} = settlementDetails(result, view.bid.suit, version);
     const factors = bonuses.map(name => {
       const label = name === "노기루다" ? '<abbr title="노기루다">NT</abbr>' : name === "백런" ? "빽런" : name;
       return `<span class="g-factor">×2 <small>(${label})</small></span>`;
     });
-    const equation = bonuses.length
+    if (misdealDoubles > 0) factors.push(`<span class="g-factor">×${escapeHtml(misdealMultiplier)} <small>(딜미스 ${escapeHtml(misdealDoubles)}회)</small></span>`);
+    const equation = factors.length
       ? `<span>${signedScore(base)}점</span> ${factors.join(" ")} <strong>= ${signedScore(unit)}점</strong>`
       : `<strong>${signedScore(unit)}점</strong>`;
     breakdown = `<div class="g-settlement-formula"><span>여당 기준점수</span><div class="g-equation">${equation}</div></div>`;
@@ -922,7 +943,7 @@ function mountTable(root) {
       <div class="g-heading"><div class="g-eyebrow"><span class="g-table-kicker"><i aria-hidden="true">♠</i> 마이티 · 5인전</span>
         <span class="g-match-progress" hidden><span></span><small></small></span><small class="g-release-note">v${VERSION}</small>
         <button type="button" class="g-records-open" data-do="records" aria-haspopup="dialog" aria-controls="g-records-dialog">대국 기록</button></div>
-        <div class="g-title-row"><div class="g-title-context"><h1></h1><div class="g-round-tags"><span class="g-round-tag"></span><span class="g-friend-tag" aria-live="polite" aria-atomic="true" hidden></span></div></div>
+        <div class="g-title-row"><div class="g-title-context"><h1></h1><div class="g-round-tags"><span class="g-round-tag"></span><span class="g-friend-tag" aria-live="polite" aria-atomic="true" hidden></span><span class="g-misdeal-factor" hidden></span></div></div>
           <label class="g-pace"><span>진행 속도</span>
             <select data-table-pace><option value="slow">느리게</option><option value="normal">보통</option><option value="fast">빠르게</option></select>
             <strong class="g-pace-value" hidden></strong></label></div></div>
@@ -1051,6 +1072,9 @@ function redraw(ui, newDeal = false) {
     tag.textContent = view.phase === "result" ? (view.result.setting ? "세팅 종료" : "10트릭 완료") : "경매 " + view.bidHistory.length + "회";
   }
   updateFriendTag(root.querySelector(".g-friend-tag"), view, nameAt);
+  const factor = liveMisdealFactor(view), factorTag = root.querySelector('.g-misdeal-factor');
+  factorTag.hidden = !factor;
+  if (factor) factorTag.textContent = '딜미스 ' + factor;
   // Read the departing card's position before reconciling the player's hand.
   renderTable(ui, nameAt);
   renderHand(ui, newDeal);
@@ -1391,7 +1415,7 @@ function holdMisdealReveal(ui, view) {
   const name = event.name || nameAtSeat(ui, event.seat);
   const score = String(event.points).replace(/^-/, "−");
   banner.innerHTML = `<h2 tabindex="-1"><bdi>${escapeHtml(name)}</bdi>님의 딜미스</h2><ol aria-label="공개한 손패 10장">${event.hand.map(card =>
-    `<li><span class="g-setting-card" role="img" aria-label="${cardName(card)}">${cardFace(card)}</span></li>`).join("")}</ol><p>딜미스 점수 <strong>${escapeHtml(score)}점</strong></p>`;
+    `<li><span class="g-setting-card" role="img" aria-label="${cardName(card)}">${cardFace(card)}</span></li>`).join("")}</ol><p>딜미스 점수 <strong>${escapeHtml(score)}점</strong>${liveMisdealFactor(view) ? ' · 이번 판 정산 <strong>' + liveMisdealFactor(view) + '</strong>' : ''}</p>`;
   banner.hidden = false;
   ui.root.firstElementChild.setAttribute("data-misdeal-reveal", "");
   if (ui.root.querySelector(".g-hand").contains(document.activeElement)) banner.firstElementChild.focus({preventScroll:true});
@@ -1522,6 +1546,9 @@ export function rulesContent(rules = DEFAULT_RULES, scoringVersion = TABLE_SCORI
   const jokerCallFrom = rules.allowFirstJokerCall ? "첫 트릭부터" : "두 번째 트릭부터";
   const hasStandings = scoringVersion !== 'ten-base-v1';
   const opening = hasStandings ? "<h3>딜미스</h3><p>처음 받은 10장에서 <strong>♠A(공약 전 마이티)는 0점, 조커는 −1점</strong>입니다. ♦A를 포함한 나머지 10·J·Q·K·A는 각 +1점, 2~9는 0점입니다. ♠A와 ♦A에 2~9만 여덟 장 있으면 합계는 +1점입니다.</p><p>합계가 0점 이하면 자신의 첫 입찰 차례에 공약·패스 옆에 딜미스 버튼이 표시됩니다. 딜미스를 선언하면 내 이름과 손패 10장, 딜미스 점수가 관전자까지 모두에게 3초간 보입니다. 이어서 딜미스를 선언한 사람부터 자리 순서대로 새 패를 받고, 그 사람이 첫 입찰을 합니다.</p>" : "";
+  const redealRule = rules.doubleMisdeal
+    ? "딜미스를 선언할 때마다 이번 판의 최종 정산이 2배, 4배, 8배로 계속 커집니다. 전원 패스는 쌓인 배수를 그대로 유지합니다."
+    : "이 방에서는 딜미스가 나도 정산 배수가 바뀌지 않습니다.";
   const contractRule = hasContractReward(scoringVersion)
     ? "여당이 공약에 성공하면 기본점수는 2 × (최종 공약 − 13) + (여당 득점 − 최종 공약)입니다. 실패하면 모자란 점수만큼 잃습니다. 15점 공약에서 17점이면 +6점, 14점이면 −1점입니다."
     : "이 방에서는 최종 공약에서 10을 뺀 값을 한 몫으로 정해 성공하면 더하고 실패하면 뺍니다.";
@@ -1536,6 +1563,7 @@ export function rulesContent(rules = DEFAULT_RULES, scoringVersion = TABLE_SCORI
     <p>다섯 명이 열 번의 트릭을 플레이합니다. 주공과 프렌드는 공약한 점수를 모으고, 나머지 플레이어는 이를 막습니다.</p>
     <h3>경매와 바닥패</h3><p>조커 한 장을 포함한 53장 중 각자 10장씩 받고 3장은 바닥에 둡니다. 첫 판은 1번 자리부터, 다음 판은 직전 판 프렌드부터 입찰합니다. 노프렌드였다면 직전 주공부터 시작합니다. ${bidRange} 기루다(으뜸 무늬)나 노기루다로 입찰하거나 패스하세요. 같은 점수에서는 노기루다가 무늬 공약보다 높습니다. 아무도 공약하지 않고 모두 패스하면 다시 나눕니다.</p><p>무늬 20점이 나오면 아직 패스하지 않은 다른 사람이 차례대로 노기루다 20점을 부르거나 패스할 수 있습니다. 그 사람의 첫 입찰 차례이고 딜미스 점수가 0점 이하면 딜미스도 가능합니다. 다른 사람이 모두 패스하면 무늬 20점이 낙찰되고, 노기루다 20점을 부르면 즉시 낙찰됩니다.</p>
     <p>경매의 승자인 주공은 바닥패를 가져와 3장을 묻습니다. 이때 기루다를 바꾸려면 공약을 2점 이상 올려야 합니다. 묻은 점수는 주공 팀의 점수입니다.</p>${opening}
+    <p>${redealRule} 다시 나눈 패는 경기 판수에 세지 않습니다. 한 판을 정산하면 다음 판은 1배로 시작합니다.</p>
     <h3>프렌드</h3><p>주공이 부른 카드를 가진 사람이 프렌드입니다. 기본 선택은 마이티, 조커, 가장 높은 기루다 순서이며 주공이 들고 있거나 묻은 카드는 건너뜁니다. 예를 들어 마이티·조커·기루다 A가 주공에게 있으면 기루다 K가 기본입니다. 해당하는 카드가 없으면 노프렌드입니다. 부른 카드가 나오면 모두에게 정체가 공개됩니다.${firstFriend} 노프렌드를 선택하거나 주공이 가진 카드나 묻은 카드를 부르면 혼자 플레이합니다.</p>
     <h3>카드 내기</h3><p>주공부터 한 장씩 냅니다. 선이 낸 무늬가 손에 있으면 따라야 합니다. 마이티와 조커는 무늬에 관계없이 낼 수 있습니다. 첫 트릭에서는 다른 무늬를 낼 수 있으면 기루다로 시작할 수 없습니다. 트릭을 이긴 사람이 다음 선입니다.</p>
     <h3>세팅</h3><p>주공·프렌드·야당 누구든 1~9트릭에서 선을 잡으면 세팅할 수 있습니다. 다른 네 사람이 어떻게 내도 남은 트릭을 혼자 모두 딸 수 있다고 확인되면 내 손패 옆에만 세팅 선언 버튼이 나타납니다. 선언하면 남은 트릭의 점수는 선언자에게, 묻은 점수는 주공에게 돌아갑니다. 선언자의 카드 순서를 보드 중앙에 공개하고 판을 끝냅니다. 마지막 트릭은 직접 플레이합니다.</p>

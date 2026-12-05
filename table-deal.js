@@ -5,6 +5,15 @@ import {withJokerStatus} from './table-joker.js';
 
 export {canDeclareSetting, resolveSetting} from './table-setting.js';
 
+import {DEFAULT_RULES as ENGINE_RULES, validateRules as engineRules} from './engine.js';
+export const DEFAULT_TABLE_RULES=Object.freeze({...ENGINE_RULES,doubleMisdeal:true});
+export function validateTableRules(rules={},defaults=DEFAULT_TABLE_RULES) {
+  const basic=engineRules(rules,defaults);
+  const doubleMisdeal=rules.doubleMisdeal === undefined ? defaults.doubleMisdeal ?? true : rules.doubleMisdeal;
+  if(typeof doubleMisdeal !== 'boolean') throw new Error('딜미스 배수의 적용 여부를 선택해 주세요.');
+  return {...basic,doubleMisdeal};
+}
+
 // Bound rejection sampling if the supplied source cannot complete an unbiased shuffle.
 function dealRandom(random) {
   let draws = 0;
@@ -35,7 +44,8 @@ export function eligibleMisdealPoints(state, seat) {
 
 export function createGame(options = {}) {
   const random = dealRandom(options.random);
-  return Object.assign(deal({...options, random}), {misdealCount:0, scoringVersion:TABLE_SCORING_VERSION});
+  const rules=validateTableRules(options.rules);
+  return Object.assign(deal({...options,rules,random}), {rules,misdealCount:0, scoringVersion:TABLE_SCORING_VERSION});
 }
 
 // Archived auctions can end on a suited 20. Preserve the actual passes while
@@ -56,7 +66,8 @@ function applySingleAction(state, seat, action, randomSource) {
       throw new Error('현재 손패에서는 딜미스를 선택할 수 없습니다.');
     }
     const lastMisdeal = {dealNo:state.dealNo, seat, hand:[...state.hands[seat]], points};
-    const next = deal({firstSeat:seat, rules:state.rules ?? project(state, seat).rules, random:dealRandom(randomSource)});
+    const next = deal({firstSeat:seat, rules:state.rules ?? project(state,seat).rules, random:dealRandom(randomSource)});
+    next.rules.doubleMisdeal = state.rules?.doubleMisdeal === true;
     // The engine returns the packets in shuffle order. Deliver the first
     // packet to the player who called the misdeal, then continue clockwise.
     const packets = next.hands;
@@ -79,6 +90,7 @@ function applySingleAction(state, seat, action, randomSource) {
   const random = dealRandom(randomSource);
   applyEngineAction(next, seat, action, random);
   if (next.dealNo !== state.dealNo) {
+    next.rules.doubleMisdeal = state.rules?.doubleMisdeal === true;
     next.redealReason = 'allPass';
     next.lastMisdeal = null;
     next.scoringVersion = roundScoringVersion(state);
@@ -100,6 +112,7 @@ export function applyAction(state, seat, action, randomSource, history) {
   }
   const observation = history && action?.type !== 'misdeal' && getTableBotObservation(state, seat);
   const result = applySingleAction(state, seat, action, randomSource);
+  if(state.result && state.rules?.doubleMisdeal === true && state.misdealCount > 0) state.result.misdealDoubles=state.misdealCount;
   if (observation && state.dealNo === observation.dealNo) {
     const entry = {observation};
     if (observation.phase === 'discard') entry.action = {contract:{...state.bid}};
@@ -109,7 +122,9 @@ export function applyAction(state, seat, action, randomSource, history) {
 }
 
 export function getTableBotObservation(state, seat) {
-  return withPrivateMisdeal(state, {...withJokerStatus(botObservation(state, seat)), scoringVersion:roundScoringVersion(state)});
+  const view=withJokerStatus(botObservation(state,seat));
+  return withPrivateMisdeal(state, {...view,rules:{...view.rules,doubleMisdeal:state.rules?.doubleMisdeal === true},
+    misdealCount:state.misdealCount ?? 0,scoringVersion:roundScoringVersion(state)});
 }
 
 function withPrivateMisdeal(state, view) {
@@ -164,5 +179,5 @@ function withTableRules(state, view, settingAvailable = false) {
   if (state.lastMisdeal && state.phase === 'bid' && !state.bidHistory.length) {
     view.lastMisdeal = structuredClone(state.lastMisdeal);
   }
-  return {...view, misdealCount: state.misdealCount ?? 0, scoringVersion: roundScoringVersion(state)};
+  return {...view, rules:{...view.rules,doubleMisdeal:state.rules?.doubleMisdeal === true}, misdealCount: state.misdealCount ?? 0, scoringVersion: roundScoringVersion(state)};
 }

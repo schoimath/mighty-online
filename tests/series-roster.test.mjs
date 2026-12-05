@@ -28,7 +28,8 @@ test('the new series convention is signed, never added to a pre-upgrade offer',a
   const table=new HostSession('host',undefined,models,10), accounts=new Map([[null,host]]);
   const offer=chipManifest(table.plannedTable(),'PUB001',host,accounts);
   assert.equal(offer.seriesRoster,1);
-  const previous={...offer,names:['host','b','c','d','e']};delete previous.seriesRoster;
+  const previous={...offer,rules:{...offer.rules},names:['host','b','c','d','e']};delete previous.seriesRoster;
+  delete previous.rules.doubleMisdeal;
   assert.equal(await chipManifestDigest(previous),'dc538eb519b580cb5ff9a684e432ebaa996834bf8628b976a1f2524c5899a715');
   assert.notEqual(await chipManifestDigest({...previous,seriesRoster:1}),await chipManifestDigest(previous));
   for(const invalid of [{rankedAI:undefined},{seriesRoster:0},{series:undefined}])
