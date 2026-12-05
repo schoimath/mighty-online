@@ -1,7 +1,7 @@
 import {reservedNickname} from './nickname.js';
 const titles = {signin:'로그인', signup:'회원가입', rename:'닉네임 변경', sent:'인증 메일 확인', forgot:'비밀번호 재설정',
   resend:'인증 메일 다시 받기', password:'새 비밀번호 설정', checking:'메일 링크 확인 중',
-  linkError:'메일 링크 확인', account:'내 계정'};
+  linkError:'메일 링크 확인', account:'내 계정', withdraw:'회원 탈퇴'};
 const format = new Intl.NumberFormat('ko-KR');
 const field = (name, label, type, attrs = '') =>
   `<label class="field">${label}<input name="${name}" type="${type}" required ${attrs}></label>`;
@@ -14,11 +14,11 @@ const actions = (...links) => '<div class="account-actions">' + links.join('') +
 const form = (fields, submit) => '<form id="account-form">' + fields +
   '<button class="primary-button form-submit" type="submit">' + submit + '</button></form>';
 
-export function setupAccountUI(client, {onChange} = {}) {
+export function setupAccountUI(client, {onChange,onWithdrawn} = {}) {
   const $ = id => document.getElementById(id);
   const dialog = $('account-dialog'), body = $('account-body');
   let page = 'signin', email = '', busy = false, handledLink = false, gameChip = null;
-  let revision = 0;
+  let revision = 0, withdrawOwner=null;
 
   function note(value = '') {
     $('account-status').textContent = value;
@@ -53,7 +53,8 @@ export function setupAccountUI(client, {onChange} = {}) {
         '<div><dt>전체 칩 순위</dt><dd data-value="rank"></dd></div></dl>' +
         '<p data-recovery hidden></p>' + (reservedNickname(state.user.nickname)
           ? '<p>현재 닉네임이 AI 선수 이름과 겹쳐 새 테이블에서는 ‘플레이어’로 표시됩니다.</p>' : '') +
-        actions(link('rename','닉네임 변경'),link('refresh','잔액·순위 다시 조회'),link('logout','로그아웃'));
+        actions(link('rename','닉네임 변경'),link('refresh','잔액·순위 다시 조회'),link('logout','로그아웃'))+
+        '<div class="withdraw-entry">'+link('withdraw','회원 탈퇴')+'</div>';
       body.querySelector('[data-value="nickname"]').textContent = state.user.nickname;
       body.querySelector('[data-value="email"]').textContent = state.user.email;
       updateWalletDetails();
@@ -70,6 +71,17 @@ export function setupAccountUI(client, {onChange} = {}) {
         '<p>이메일 인증을 마치면 처음 한 번 1,000칩을 받습니다.</p>' + actions(link('signin','로그인'));
     } else if (page === 'rename') {
       body.innerHTML = '<p>닉네임을 변경하면 100칩이 차감됩니다.</p>' + form(nicknameField,'100칩으로 닉네임 변경') + actions(link('account','돌아가기'));
+    } else if (page === 'withdraw' && state.user) {
+      body.innerHTML='<p><strong data-withdraw-owner></strong> 계정을 탈퇴합니다.</p>'+
+        '<ul class="withdraw-notice"><li>로그인, 남은 칩, 내 최고 5판과 계정 보관함은 복구할 수 없습니다.</li>'+
+        '<li>내 게시글·댓글 내용과 비공개 문의는 삭제됩니다. 다른 사람이 쓴 답글은 남습니다.</li>'+
+        '<li>진행 중인 판은 AI가 이어서 정산합니다. 대국과 칩 정산 기록은 유지됩니다.</li>'+
+        '<li>다른 기기에 저장한 복사본은 남을 수 있습니다.</li></ul>'+
+        '<form id="account-form">'+passField('현재 비밀번호',false)+
+        '<label class="withdraw-agree"><input type="checkbox" name="confirm" required> 계정과 칩을 복구할 수 없음을 확인했습니다.</label>'+
+        '<div class="withdraw-choices"><button type="button" class="plain-button" data-account="account">계정 유지</button>'+
+        '<button type="submit" class="plain-button withdraw-submit">영구 탈퇴</button></div></form>';
+      body.querySelector('[data-withdraw-owner]').textContent=state.user.email;
     } else if (page === 'sent') {
       body.innerHTML = '<p>메일에 적힌 숫자 코드를 입력하거나 메일의 인증 링크를 열어 주세요.</p>' +
         form(emailField + field('code','이메일 인증 코드','text','autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10"'), '인증 확인') +
@@ -102,10 +114,12 @@ export function setupAccountUI(client, {onChange} = {}) {
     $('account-error').textContent = state.error;
   }
   function show(next, message = '', focus = true) {
-    page = next;
+    page = next==='withdraw' && !client.state.user?'signin':next;
+    withdrawOwner=page==='withdraw'?{...client.state.user}:null;
     note(message);
     render();
-    const first = page === 'sent' && email ? body.querySelector('[name=code]') : body.querySelector('input, button');
+    const first = page==='withdraw' ? body.querySelector('[data-account=account]') :
+      page === 'sent' && email ? body.querySelector('[name=code]') : body.querySelector('input, button');
     if (focus) first?.focus({preventScroll:true});
   }
   function open(message = '') {
@@ -116,7 +130,7 @@ export function setupAccountUI(client, {onChange} = {}) {
   }
   $('account-close').onclick = () => dialog.close();
   dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
-  dialog.addEventListener('close', () => { revision++; busy = false; body.replaceChildren(); note(); });
+  dialog.addEventListener('close', () => { revision++; busy = false; withdrawOwner=null; body.replaceChildren(); note(); });
 
   async function run(operation) {
     if (busy) return;
@@ -136,6 +150,7 @@ export function setupAccountUI(client, {onChange} = {}) {
     } finally {
       if (active === revision) {
         busy = false;
+        if(page==='withdraw' && !client.state.user)show('signin','로그인 상태를 다시 확인해 주세요.');
         for (const el of body.querySelectorAll('button,input')) el.disabled = false;
       }
     }
@@ -155,6 +170,17 @@ export function setupAccountUI(client, {onChange} = {}) {
     const password = values.get('password');
     run(async () => {
       switch (page) {
+        case 'withdraw': {
+          const owner=withdrawOwner;
+          if(!owner || owner.id!==client.state.user?.id)throw new Error('내 계정을 다시 확인해 주세요.');
+          const agreed=values.get('confirm')==='on';
+          e.target.querySelector('[name=password]').value='';
+          note('회원 탈퇴를 처리하고 있습니다…');
+          await client.withdrawAccount(owner.id,password,agreed);
+          try {await onWithdrawn?.(owner.id,owner.nickname);} catch { /* Server withdrawal is complete. */ }
+          email='';
+          return client.state.user?['account']:['signin','회원 탈퇴가 완료되었습니다.'];
+        }
         case 'rename':
           await client.changeNickname(values.get('nickname'));
           return ['account','닉네임을 변경했습니다.'];
@@ -198,6 +224,10 @@ export function setupAccountUI(client, {onChange} = {}) {
       } else if (page !== 'checking') {
         show('checking','메일 링크를 확인하고 있습니다…',false);
       }
+    } else if(dialog.open && page==='withdraw' && withdrawOwner && withdrawOwner.id!==state.user?.id) {
+      // A local logout is expected while our own request completes. Other
+      // identity changes discard the pending confirmation and its password.
+      if(!busy || state.user) { revision++; busy=false; show(state.user?'account':'signin'); }
     } else if (dialog.open && ['account','rename'].includes(page) && previousId && previousId !== state.user?.id) {
       show(state.user ? 'account' : 'signin');
     } else if (dialog.open && !busy) {

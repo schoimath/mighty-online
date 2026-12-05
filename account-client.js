@@ -55,11 +55,36 @@ export function takeAccountLink(location, history) {
 
 async function loadAuth(url, publishableKey) {
   const {default:AuthClient} = await import('./vendor/supabase-auth-2.119.2/auth.js');
-  return new AuthClient({
+  const storageKey='mighty-auth-' + new URL(url).host;
+  let storage;
+  try {
+    storage=globalThis.localStorage;
+    const probe=storageKey+'-probe-'+crypto.randomUUID();
+    storage.setItem(probe,'1'); storage.removeItem(probe);
+  } catch {
+    const memory=new Map();
+    storage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+  }
+  const auth=new AuthClient({
     url:url + '/auth/v1', headers:{apikey:publishableKey},
-    storageKey:'mighty-auth-' + new URL(url).host, flowType:'pkce',
+    storageKey, storage, flowType:'pkce',
     detectSessionInUrl:false, persistSession:true, autoRefreshToken:true
   });
+  // The server has already removed the account and its refresh sessions. Ordinary
+  // signOut acts on whichever session is current when it runs, possibly another
+  // tab's new login. Remove only this owner's cached credential, synchronously.
+  auth.forgetWithdrawnUser=id=>forgetWithdrawnSession(storage,storageKey,id);
+  auth.onStoredSignOut=cb=>globalThis.addEventListener?.('storage',event=>{
+    if(event.key!==storageKey || event.newValue!==null || storage.getItem(storageKey)!==null)return;
+    try { const id=JSON.parse(event.oldValue)?.user?.id; if(id)cb(id); } catch {}
+  });
+  return auth;
+}
+
+export function forgetWithdrawnSession(storage,key,owner) {
+  if(typeof owner!=='string' || !owner)return;
+  const saved=storage.getItem(key);
+  if(saved && JSON.parse(saved)?.user?.id===owner)storage.removeItem(key);
 }
 
 export class AccountClient {
@@ -68,6 +93,8 @@ export class AccountClient {
   #pendingWallet = null;
   #identityVersion = 0;
   #renameIntent;
+  #withdrawn = new Set();
+  #withdrawing = new Set();
   #recoveryTimer;
   #pendingRecoveryHash = null;
   #recoveryUserId = null;
@@ -110,6 +137,7 @@ export class AccountClient {
       }
       if (!this.state.configured) return;
       this.#auth = await makeAuth(this.url, this.publishableKey);
+      this.#auth.onStoredSignOut?.(id=>{if(this.state.user?.id===id)this.#session(null);});
       const early = unwrap(await this.#auth.getSession());
       this.#session(early.session);
       this.#auth.onAuthStateChange((event, session) => {
@@ -140,6 +168,10 @@ export class AccountClient {
   }
   #session(session) {
     const raw = session?.user;
+    if(raw && this.#withdrawn.has(raw.id)){
+      try {this.#auth?.forgetWithdrawnUser(raw.id);} catch {}
+      return false;
+    }
     const user = raw?.email_confirmed_at && raw.email ? {
       id:raw.id, email:raw.email, nickname:(typeof raw.user_metadata?.nickname === 'string' && raw.user_metadata.nickname.trim().slice(0,16)) || '플레이어'
     } : null;
@@ -165,7 +197,7 @@ export class AccountClient {
     const auth = this.#auth;
     if (!auth) return null;
     const {session} = unwrap(await auth.getSession());
-    return session?.user?.email_confirmed_at ? session.access_token : null;
+    return session?.user?.email_confirmed_at && !this.#withdrawn.has(session.user.id) ? session.access_token : null;
   }
   async refreshWallet() {
     if (!this.#auth || !this.state.user) return this.state;
@@ -262,6 +294,43 @@ export class AccountClient {
     this.#session(unwrap(await auth.signInWithPassword({email:email.trim(),password})).session);
     if (!this.state.user) throw new Error(errorMessages.email_not_confirmed);
     return this.refreshWallet();
+  }
+  async withdrawAccount(owner,password,confirmed) {
+    if(confirmed!==true || typeof password!=='string' || !password)throw new Error('현재 비밀번호와 탈퇴 동의를 확인해 주세요.');
+    if(this.#withdrawing.has(owner))throw new Error('이미 회원 탈퇴를 처리하고 있습니다.');
+    this.#withdrawing.add(owner);
+    try { await this.#withdraw(owner,password,this.#identityVersion); }
+    finally { this.#withdrawing.delete(owner); }
+  }
+  async #withdraw(owner,password,version) {
+    const auth=await this.#service();
+    const changed=()=>!owner || this.state.user?.id!==owner || this.#identityVersion!==version;
+    if(changed())throw new Error('탈퇴할 계정이 바뀌었습니다. 내 계정에서 다시 확인해 주세요.');
+    const {session}=unwrap(await auth.getSession());
+    if(changed() || session?.user?.id!==owner || !session.user.email_confirmed_at || !session.access_token)
+      throw new Error('탈퇴할 계정의 로그인을 다시 확인해 주세요.');
+    const unknown='탈퇴 결과를 확인하지 못했습니다. 연결을 확인한 뒤 로그인 상태를 다시 확인해 주세요.';
+    let res,data;
+    try {
+      res=await this.#fetch(this.url+'/functions/v1/account-withdrawal',{
+        method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000),
+        headers:{apikey:this.publishableKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
+        body:JSON.stringify({password,confirm:true})
+      });
+      data=await res.json();
+    } catch {throw new Error(unknown);}
+    if(!res.ok || data?.ok!==true) {
+      const messages={invalid_password:'현재 비밀번호가 맞지 않습니다.',login_required:'다시 로그인한 뒤 탈퇴해 주세요.',
+        active_hand:'참가한 대국이 아직 정산되지 않았습니다. 정산이 끝난 뒤 다시 시도해 주세요.',
+        account_changed:'로그인 정보가 바뀌었습니다. 내 계정에서 다시 확인해 주세요.',
+        rate_limited:'요청이 많습니다. 잠시 후 다시 시도해 주세요.'};
+      throw new Error(Object.hasOwn(messages,data?.code)?messages[data.code]:unknown);
+    }
+    this.#withdrawn.add(owner);
+    try {auth.forgetWithdrawnUser(owner);} catch { /* Auth is already revoked on the server. */ }
+    if(this.state.user?.id===owner) {
+      this.#renameIntent=null; this.#pendingRecoveryHash=null; this.#session(null);
+    }
   }
   async resend(email) {
     const auth = await this.#service();

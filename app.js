@@ -10,6 +10,7 @@ import {renderPublicTables, renderPublicAudience, publicTableName} from './publi
 import {HostSession} from './session.js';
 import {hostBackups, validBackup} from './host-transfer.js';
 import {chatText, setupChat} from './chat.js';
+import {clearDeviceChat} from './chat-device.js';
 import {createRoomChatStore} from './room-chat-store.js';
 import {createRoomChatRelay} from './room-chat-relay.js';
 import {DEFAULT_TABLE_RULES as DEFAULT_RULES} from './table-deal.js';
@@ -2331,7 +2332,21 @@ async function openForm(kind, code = '', publicIntent = null, slot = null, fromP
 $('create-btn').onclick = () => openForm('create');
 $('join-btn').onclick = () => openForm('join');
 $('practice-btn').onclick = openPracticeSetup;
-accountUI = setupAccountUI(accountClient, {onChange:onAccount});
+accountUI = setupAccountUI(accountClient, {onChange:onAccount, async onWithdrawn(owner,oldName) {
+  if(!accountIdValid(owner)) return;
+  if(!accountClient.state.user && nickname===tableName(oldName)) {
+    nickname='플레이어';
+    try { if(localStorage.getItem('mighty-nickname')===tableName(oldName)) localStorage.removeItem('mighty-nickname'); } catch {}
+  }
+  try {
+    if(JSON.parse(sessionStorage.getItem('mighty-public-visit'))?.account===owner) sessionStorage.removeItem('mighty-public-visit');
+  } catch {}
+  // A draft already queued by a previous turn must finish before its owner is cleared.
+  await personalRecorder.flush();
+  const results=await Promise.allSettled([localReplays.clear(owner),clearDeviceChat(owner)]);
+  if(results.some(r=>r.status==='rejected'||r.value!==true))
+    toast('회원 탈퇴는 완료됐습니다. 기기 기록이 남아 있다면 브라우저의 사이트 데이터를 지워 주세요.');
+}});
 $('profile-btn').onclick = () => accountUI.open();
 $('leave-chip-hand').onclick = () => {
   if (resumeHand && mode === 'lobby') confirmPreviousHandLeave(resumeHand);

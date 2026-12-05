@@ -47,3 +47,16 @@ export function deviceChat(room, userId) {
     }
   };
 }
+
+// Message keys are [account, room, id]. Only this account's range is removed;
+// guest history and other accounts using the same browser stay on the device.
+export async function clearDeviceChat(userId) {
+  if(typeof userId!=='string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(userId)) return false;
+  const db=await openDevice();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('messages','readwrite');
+    tx.objectStore('messages').delete(IDBKeyRange.bound([userId],[userId,[]],false,true));
+    tx.oncomplete=()=>resolve(true);
+    tx.onabort=tx.onerror=()=>reject(tx.error);
+  });
+}

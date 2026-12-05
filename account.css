@@ -44,6 +44,15 @@
 #account-dialog dt { color: #597060; }
 #account-dialog dd { margin: 0; text-align: end; overflow-wrap: anywhere; }
 #account-error:empty { display: none; }
+#account-dialog .withdraw-entry { margin-top:1.15rem; padding-top:.6rem; border-top:1px solid var(--line); }
+#account-dialog .withdraw-entry .account-link { color:#844942; }
+#account-dialog [data-withdraw-owner] { overflow-wrap:anywhere; }
+#account-dialog .withdraw-notice { padding-left:1.3rem; margin:.6rem 0; font-size:.91rem; line-height:1.5; }
+#account-dialog .withdraw-notice li + li { margin-top:.35rem; }
+#account-dialog .withdraw-agree { display:flex; align-items:flex-start; gap:.5rem; margin:.8rem 0; font-size:.92rem; }
+#account-dialog .withdraw-agree input { margin:.18rem 0 0; flex:none; }
+#account-dialog .withdraw-choices { display:flex; flex-wrap:wrap; gap:.55rem; justify-content:space-between; }
+#account-dialog .withdraw-submit { color:#fff; border-color:#87382e; background:#87382e; }
 .g-nav-actions .account-chip { background: #304d39; color: #f3e1a6; }
 @media (max-width: 1000px) {
   .board-nav { grid-template-columns:repeat(3,minmax(max-content,1fr)); }

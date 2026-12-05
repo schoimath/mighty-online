@@ -37,3 +37,8 @@ entrypoint = "./functions/public-lobby/index.ts"
 # Public requests receive public moves only. Personal requests verify the bearer with Auth.
 verify_jwt = false
 entrypoint = "./functions/replay-vault/index.ts"
+
+[functions.account-withdrawal]
+# Verify both the bearer and the current password against the same Auth user.
+verify_jwt = false
+entrypoint = "./functions/account-withdrawal/index.ts"
