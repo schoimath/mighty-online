@@ -164,6 +164,11 @@ try{
   assert.equal(await one('select count(*)::int v from mighty_private.replay_entries where owner=$1 and hand_id=$2',[a,pre.get(1003)]),0);
   await migration('global_replay_top_ten');
   const hof=async()=>await call('hall');
+  const previousHall=await hof();
+  await migration('hall_winner_ai');
+  const currentHall=await hof();
+  assert.deepEqual(currentHall.rows.map(({winnerIsAi,winnerIsTopScorer,...original})=>original),previousHall.rows);
+  assert.ok(currentHall.rows.every(row=>row.winnerIsAi.length===row.winners.length));
   const globalScores=h=>h.rows.map(r=>+r.score);
   const unavailable={failure:'unavailable'};
   let g=await hof();
@@ -175,7 +180,8 @@ try{
   assert.deepEqual((await call('mine',a)).top.map(r=>+r.score),[1011,1010,1009,1008,1007]);
   assert.equal((await call('mine',a)).bookmarks[0].handId,pre.get(1002));
   for(const r of g.rows){
-    assert.deepEqual(r.winners,['Rank0']);assert.ok(!('nickname' in r||'role' in r));
+    assert.deepEqual(r.winners,['Rank0']);assert.deepEqual(r.winnerIsAi,[false]);assert.deepEqual(r.winnerIsTopScorer,[true]);
+    assert.ok(!('nickname' in r||'role' in r));
     assert.notEqual(r.entryId,pre.get(+r.score));
     assert.equal((await call('public-replay',null,null,r.entryId)).handId,pre.get(+r.score));
     assert.ok(!('handId' in r||'owner' in r||'seat' in r));
@@ -219,6 +225,12 @@ try{
   g=await hof();
   const sharedId=g.rows[0].entryId;
   assert.equal(g.rows[0].place,1);assert.deepEqual(g.rows[0].winners,['Rank1','Rank3']);
+  assert.deepEqual(g.rows[0].winnerIsTopScorer,[true,true]);
+  // A retained public representative is enough to see all tied scorers,
+  // including a player with no retained Hall entry for this hand.
+  await db.query("update mighty_private.replay_entries set hall=false where owner=$1 and hand_id=$2",[outsider,shared]);
+  assert.deepEqual((await hof()).rows[0].winnerIsTopScorer,[true,true]);
+  await db.query("update mighty_private.replay_entries set hall=true where owner=$1 and hand_id=$2",[outsider,shared]);
   assert.equal(g.rows.filter(r=>r.score==='3000').length,1);
   assert.equal((await call('public-replay',null,null,sharedId)).handId,shared);
   assert.equal((await call('mine',b)).top[0].handId,shared);assert.equal((await call('mine',outsider)).top[0].handId,shared);
@@ -226,6 +238,8 @@ try{
   await db.query('update auth.users set deleted_at=now() where id=$1',[b]);
   g=await hof();assert.equal(g.rows[0].entryId,sharedId);
   assert.deepEqual(g.rows[0].winners,['플레이어 1','Rank3']);
+  assert.deepEqual(g.rows[0].winnerIsAi,[false,false]);
+  assert.deepEqual(g.rows[0].winnerIsTopScorer,[false,true]);
   await db.query('update auth.users set deleted_at=null where id=$1',[b]);
   // A defending team includes two humans and an original AI. Their highest
   // eligible normalized score determines the game's rank; the AI has no entry.
@@ -239,6 +253,36 @@ try{
   g=await hof();assert.equal(g.rows[0].score,'3200');assert.deepEqual(g.rows[0].winners,['Rank1','Rank3','AI 온새미']);
   assert.equal(g.rows.filter(r=>r.winners.includes('AI 온새미')).length,1);
   assert.ok(!JSON.stringify(g).match(/private seat|loser|old nickname/));
+  assert.deepEqual(g.rows[0].winnerIsAi,[false,false,true]);
+  assert.deepEqual(g.rows[0].winnerIsTopScorer,[true,false,false]); // 6400/2 beats 6200/2.
+  // Historical humans can share exactly the same "AI …" name as an actual AI.
+  // It remains a human seat if an automated substitute played for the account.
+  await db.query("update auth.users set raw_user_meta_data=jsonb_build_object('nickname','AI 온새미') where id=$1",[b]);
+  await db.query("update mighty_private.hands set state=jsonb_set(state,'{bots,1}','true') where id=$1",[defense]);
+  let team=(await hof()).rows[0];
+  assert.deepEqual(team.winners,['AI 온새미','Rank3','AI 온새미']);
+  assert.deepEqual(team.winnerIsAi,[false,false,true]);assert.equal(team.winnerIsTopScorer[0],false);
+  // An unknown non-member must not acquire AI styling from its saved name.
+  await db.query("update mighty_private.hands set state=state#-'{gameRecord,seats,4,initial}' where id=$1",[defense]);
+  team=(await hof()).rows[0];
+  assert.deepEqual(team.winners,['AI 온새미','Rank3','플레이어 5']);
+  assert.deepEqual(team.winnerIsAi,[false,false,false]);
+  for(const role of ['anon','authenticated']) await assert.rejects(()=>db.transaction(async tx=>{
+    await tx.exec('set local role '+role);await tx.query('select mighty_private.replay_hall_page(0)');
+  }),e=>e.code==='42501');
+  // Declarer and friend both win. The declarer's 2:1 payment is normalized
+  // before comparing; only the friend's score counts if the declarer left.
+  for(const substituted of [false,true]){
+    const id=uuid(),sides={...state,bots:[substituted,false,true,true,true],
+      round:{...state.round,result:{...result,misdealDoubles:1}}};
+    await db.query("insert into mighty_private.hands(id,room,host_id,seats,manifest,state) values($1,'TEST01',$2,array[$2::uuid,$3::uuid,null,null,null],repeat('0',64),$4::jsonb)",[id,b,outsider,JSON.stringify(sides)]);
+    for(const [u,n] of [[b,6800],[outsider,3400]])await db.query("insert into mighty_private.chip_entries(kind,hand_id,user_id,delta,balance_after,booked_at) values('settlement',$1,$2,$3,9000,$4)",[id,u,n,at]);
+    await db.query('update mighty_private.hands set settled=true where id=$1',[id]);
+    const publicId=await one('select mighty_private.replay_hall_id($1) v',[id]);
+    const record=(await hof()).rows.find(r=>r.entryId===publicId);
+    assert.equal(record.score,substituted?'1700':'3400');
+    assert.deepEqual(record.winnerIsTopScorer,substituted?[false,true]:[true,false]);
+  }
   // Ten unique hands remain available, even when all of them have two eligible winners.
   for(let j=0;j<11;j++){
     const id=uuid(),total=5000+j;
@@ -256,7 +300,10 @@ try{
   const row=realList[0],spectator=(await read({op:'public-replay',entryId:row.entryId})).record;
   const winners=members.flatMap((u,i)=>Number(ledger.rows.find(e=>e.user_id===u).delta)>0
     ? [i===0||i===2?'플레이어 '+(i+1):'공개별명'+i]:[]);
-  assert.deepEqual(row.winners,winners);assert.deepEqual(spectator.winnerNames.filter(Boolean),winners);
+  assert.deepEqual(row.winners,winners);assert.deepEqual(row.winnerIsAi,winners.map(()=>false));
+  const winningAmounts=members.map(u=>Number(ledger.rows.find(e=>e.user_id===u).delta)).filter(n=>n>0);
+  assert.deepEqual(row.winnerIsTopScorer,winningAmounts.map(n=>n===Math.max(...winningAmounts)));
+  assert.deepEqual(spectator.winnerNames.filter(Boolean),winners);
   assert.equal(spectator.entryId,row.entryId);assert.equal(spectator.steps.filter(s=>s.event.type==='play').length,50);
   assert.ok(spectator.steps.every(s=>s.hands.every(h=>h===null)&&s.kitty===null&&s.discarded===null));
   for(const secret of [...members,handId,'PRIVATE','@'])assert.ok(!JSON.stringify([row,spectator]).includes(secret));

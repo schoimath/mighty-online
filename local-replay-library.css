@@ -32,13 +32,15 @@
 .vault-row,.replay-library-entries .replay-library-row.vault-row {
   display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.5rem; align-items:center; padding:.75rem 0; border-top:1px solid var(--line);
 }
-.vault-best { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:.32rem; }
-.vault-best small,.vault-winners-label { color:var(--muted); font-size:.77rem; }
+.vault-winners-label { color:var(--muted); font-size:.77rem; }
 .vault-winners { display:flex; align-items:baseline; gap:.45rem; margin:.3rem 0; }
 .vault-winners-label { flex:none; }
-.vault-roster { list-style:none; display:flex; flex-wrap:wrap; gap:.18rem .32rem; min-width:0; margin:0; padding:0; }
+.vault-roster { list-style:none; display:flex; flex-wrap:wrap; align-items:baseline; gap:.18rem .32rem; min-width:0; margin:0; padding:0; }
 .vault-roster li { max-width:100%; box-sizing:border-box; overflow-wrap:anywhere; background:#e7eee7; color:#224b36;
   border-radius:5px; padding:.12rem .4rem; line-height:1.4; font-size:.87rem; font-weight:650; }
+.vault-roster .vault-winner-ai { background:#f1f3ee; color:#59695e; font-size:.78rem; font-weight:500; padding:.08rem .32rem; }
+.vault-roster .vault-winner-top { background:#f6e6e4; color:#8a3e42; font-weight:750; }
+.vault-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .vault-place { background:#efe9d6; color:#605027; font-size:.8rem; padding:.1rem .36rem; border-radius:4px; }
 .vault-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem; }
 .replay-vault .replay-library-row-head strong { font-variant-numeric:tabular-nums; }

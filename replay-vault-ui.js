@@ -9,9 +9,13 @@ export function scoreLabel(n) {
   return i===null?'점수 미확인':(i>0n?'+':'')+i.toLocaleString('ko-KR')+'점';
 }
 export function publicPlayerLabel(n) {return typeof n==='string' && n.trim()?n.trim().slice(0,32):'플레이어';}
-export function hallWinnerNames(row) {
-  // Seat order and team membership come from the settled hand, never from a nickname.
-  return Array.isArray(row.winners)?row.winners.slice(0,5).map(publicPlayerLabel):[];
+export function hallWinners({winners,winnerIsAi,winnerIsTopScorer}) {
+  if(!Array.isArray(winners))return [];
+  // Older records can have human nicknames beginning with AI. Require seat metadata.
+  const aligned=flags=>Array.isArray(flags) && flags.length===winners.length;
+  const ai=aligned(winnerIsAi), top=aligned(winnerIsTopScorer);
+  return winners.slice(0,5).map((value,i)=>({name:publicPlayerLabel(value),isAi:ai && winnerIsAi[i]===true,
+    isTop:ai && winnerIsAi[i]===false && top && winnerIsTopScorer[i]===true}));
 }
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
 function btn(cls,label,onClick) {
@@ -55,18 +59,24 @@ export function openReplayVault({vault,getOwner,onReview,onLogin,start='hall'}) 
       if(tab!=='bookmarks')head.append(el('span','vault-place',(r.place??(i+1))+'위'));
       const shown=tab==='bookmarks'?r.settledScore:r.score;
       const score=el('strong',integer(shown)<0n?'replay-lost':'replay-won',scoreLabel(shown));
-      if(tab==='hall') {
-        const best=el('span','vault-best');best.append(el('small',null,'최고 개인 득점'),score);head.append(best);
-      } else head.append(score);
+      head.append(score);
       const stamp=new Date(r.finishedAt);
       if(Number.isFinite(stamp.getTime())){const tm=el('time',null,date.format(stamp));tm.dateTime=stamp.toISOString();head.append(tm);}
       info.append(head);
       if(tab==='hall') {
-        const winners=hallWinnerNames(r),team=el('div','vault-winners');
+        const winners=hallWinners(r),team=el('div','vault-winners');
         team.append(el('b','vault-winners-label','승리 팀'));
         if(winners.length) {
           const roster=el('ul','vault-roster');roster.setAttribute('role','list');roster.setAttribute('aria-label','승리한 플레이어');
-          for(const winner of winners) roster.append(el('li',null,winner));
+          const topLabel=winners.filter(w=>w.isTop).length>1?'공동 최고 득점자':'최고 득점자';
+          for(const winner of winners) {
+            const chip=el('li',winner.isAi?'vault-winner-ai':winner.isTop?'vault-winner-top':null,winner.name);
+            if(winner.isTop) {
+              chip.title=topLabel;
+              chip.append(el('span','vault-sr-only',' · '+topLabel));
+            }
+            roster.append(chip);
+          }
           team.append(roster);
         } else team.append(el('span',null,'기록 없음'));
         info.append(team);

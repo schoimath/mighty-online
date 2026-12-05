@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createReplayVault} from '../replay-vault-client.js';
 import {practiceReviewMarkup} from '../practice-review-ui.js';
-import {hallWinnerNames, publicPlayerLabel, scoreLabel, vaultDetails} from '../replay-vault-ui.js';
+import {hallWinners, publicPlayerLabel, scoreLabel, vaultDetails} from '../replay-vault-ui.js';
 const own='00000000-0000-4000-8000-000000000001', hand='00000000-0000-4000-8000-000000000002';
 const ok=data=>({ok:true,status:200,json:async()=>data});
 const client=()=>({url:'https://example.invalid',publishableKey:'public',state:{user:{id:own}},accessToken:async()=>'test'});
@@ -72,11 +72,26 @@ test('ranking details support exact chip strings and use the recorded winner nic
 });
 test('public rankings display only the declared winning team and leave individual role details on personal rows',()=>{
   const game={role:'defender',suit:'S',target:18,nickname:'이전 개인 기록자',names:['패배한 사람','AI 패배'],
-    winners:['가나다','AI min.j','겨울','가나다']};
-  assert.deepEqual(hallWinnerNames(game),['가나다','AI min.j','겨울','가나다']);
-  assert.deepEqual(hallWinnerNames({...game,winners:undefined}),[]);
+    winners:['가나다','AI min.j','겨울','가나다'],winnerIsAi:[false,true,false,false]};
+  assert.deepEqual(hallWinners(game).map(w=>w.name),['가나다','AI min.j','겨울','가나다']);
+  assert.deepEqual(hallWinners({...game,winners:undefined}),[]);
   assert.deepEqual(vaultDetails(game,{personal:false}),['♠ 18 공약']);
   assert.deepEqual(vaultDetails(game),['야당','♠ 18 공약']);
+});
+test('highlight every eligible tied scorer without attributing their score to AI or an unknown seat',()=>{
+  const row={winners:['달','달','AI 달','별'],winnerIsAi:[false,false,true,false],winnerIsTopScorer:[true,true,false,false]};
+  assert.deepEqual(hallWinners(row).map(w=>w.isTop),[true,true,false,false]);
+  assert.deepEqual(hallWinners({...row,winnerIsTopScorer:[false,false,true,true]}).map(w=>w.isTop),[false,false,false,true]);
+  for(const flags of [undefined,[],[true],[1,'true',null,0]])
+    assert.equal(hallWinners({...row,winnerIsTopScorer:flags}).some(w=>w.isTop),false);
+  assert.equal(hallWinners({...row,winnerIsAi:undefined}).some(w=>w.isTop),false);
+});
+test('AI winner styling follows the recorded seat identity even when names look alike',()=>{
+  const winners=['AI 솔','AI 솔','별'];
+  assert.deepEqual(hallWinners({winners,winnerIsAi:[false,true,true]}).map(w=>w.isAi),[false,true,true]);
+  for(const flags of [undefined,[],[true],[1,'true',null]]) {
+    assert.deepEqual(hallWinners({winners,winnerIsAi:flags}).map(w=>w.isAi),[false,false,false]);
+  }
 });
 test('spectators see the human winners only on the final scene; defenders who lose stay anonymous',()=>{
   const r={kind:'official-public',names:['플레이어 1','플레이어 2','플레이어 3','AI 달','AI 솔'],

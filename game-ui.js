@@ -14,7 +14,7 @@ import {settlements as archivedSettlements} from "./lab/scoring.js";
 import {intermediatePlayView, nextTablePlay, rememberCompletedTricks, sweptTrickView} from "./table-playback.js";
 
 const labels = { bid: "경매", discard: "카드 교환", friend: "프렌드 지정", play: "트릭 진행", result: "라운드 결과" };
-const roleLabels = { declarer: "주공", friend: "프렌드", opposition: "수비" };
+const roleLabels = { declarer: "주공", friend: "프렌드", opposition: "야당" };
 const chipNumber = new Intl.NumberFormat('ko-KR');
 const cache = new WeakMap();
 const TRICK_HOLD_MS = 810;
