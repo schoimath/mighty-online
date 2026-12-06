@@ -6,7 +6,7 @@ import {chipManifest} from '../chip-play.js';
 import {roomModelOption} from '../model-picker.js';
 import {chipManifestDigest,operateHand} from '../supabase/functions/chip-hand/hand.js';
 
-const astra='astra_62_v4_1', opus='claude_opus55_v4';
+const astra='astra_62_v4_3', opus='claude_opus55_v4';
 const host='00000000-0000-4000-8000-000000000001';
 const models=Array(5).fill(astra);
 function receipt(table,profiles) {
@@ -28,7 +28,7 @@ test('the new series convention is signed, never added to a pre-upgrade offer',a
   const table=new HostSession('host',undefined,models,10), accounts=new Map([[null,host]]);
   const offer=chipManifest(table.plannedTable(),'PUB001',host,accounts);
   assert.equal(offer.seriesRoster,1);
-  const previous={...offer,rules:{...offer.rules},names:['host','b','c','d','e']};delete previous.seriesRoster;
+  const previous={...offer,models:Array(5).fill('astra_62_v4_1'),rules:{...offer.rules},names:['host','b','c','d','e']};delete previous.seriesRoster;
   delete previous.rules.doubleMisdeal;
   assert.equal(await chipManifestDigest(previous),'dc538eb519b580cb5ff9a684e432ebaa996834bf8628b976a1f2524c5899a715');
   assert.notEqual(await chipManifestDigest({...previous,seriesRoster:1}),await chipManifestDigest(previous));

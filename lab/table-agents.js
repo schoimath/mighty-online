@@ -1,10 +1,10 @@
-import agents, {factories} from '../agent-kit/registry.js?v=1.2.20261206033818';
-import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.2.20261206033818';
-import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.2.20261206033818';
-import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.2.20261206033818';
-import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.2.20261206033818';
+import agents, {factories} from '../agent-kit/registry.js?v=1.2.20261206231908';
+import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.2.20261206231908';
+import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.2.20261206231908';
+import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.2.20261206231908';
+import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.2.20261206231908';
 import {rngFor} from './game.js';
-import {contractSearchAction} from './contract-search.js?v=1.2.20261206033818';
+import {contractSearchAction} from './contract-search.js?v=1.2.20261206231908';
 import {replayBalancedMemory, balancedTurn} from './table-memory.js';
 
 // Existing hand manifests keep the model that was assigned at the deal.
@@ -16,7 +16,8 @@ export const MODEL_CATALOG = [];
 const registered = new Map();
 // Retain the original factory for signed hands. Upgrade only when choosing
 // a lineup for a new hand, before any participant approves its manifest.
-export const modelForNewHand = id => id === 'astra_62_v4' ? 'astra_62_v4_1' : id;
+const currentAstra = 'astra_62_v4_3';
+export const modelForNewHand = id => id === 'astra_62_v4' || id === 'astra_62_v4_1' ? currentAstra : id;
 for (const agent of agents) {
   const {id, label, description} = checkAgent(agent);
   if (knownModels.some(model => model.id === id)) throw new Error('중복된 AI 모델 ID: ' + id);
@@ -25,7 +26,7 @@ for (const agent of agents) {
   knownModels.push(model);
   if (id !== 'heuristic' && modelForNewHand(id) === id) MODEL_CATALOG.push(model);
 }
-const randomModelIds = ['astra_62_v4_1', 'claude_opus55_v4'].filter(id => registered.has(id));
+const randomModelIds = [currentAstra, 'claude_opus55_v4'].filter(id => registered.has(id));
 export const DEFAULT_MODEL = MODEL_CATALOG[0]?.id ?? 'heuristic';
 export const modelInfo = id => knownModels.find(model => model.id === id);
 export const isModelId = id => Boolean(modelInfo(id));

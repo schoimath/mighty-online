@@ -13,7 +13,7 @@ import {MISDEAL_REVEAL_MS} from '../table-timing.js';
 
 const guests = ['conn-amber', 'conn-blue', 'conn-coral', 'conn-denim'];
 const astra = 'astra_62_v3', opus = 'claude_opus55_v3';
-const v4 = ['astra_62_v4_1', 'claude_opus55_v4'];
+const v4 = ['astra_62_v4_3', 'claude_opus55_v4'];
 
 test('room handoff keeps the hand’s no-friend rule and settles its scoreboard once', () => {
   for (const [version, gain] of [[undefined, 32], [TABLE_SCORING_VERSION, 16]]) {

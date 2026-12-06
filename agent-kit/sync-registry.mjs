@@ -9,6 +9,7 @@ import {modelFactorySource} from './model-factory.mjs';
 // Their only persistent caches hold weights, so a cold Edge request can
 // recreate an instance without replaying a whole auction and hand.
 const observationOnly = new Set([
+  '6722f48bb430f1a00ac0e5e2e15433113a6083f7af5afca088fe601fb23f2287',
   '8970a511ce9cf2470ff5d11f7b2e31d2a390bc446ff05f4fd11e887ac4460f59',
   '8b4490a4b161f9afc275c84689db43b3fb8a6c575e0058ed5c4ac3487203fc20',
   '2ccbc7575936828b9033f9f3c24e9895feb26de5c7d379896019009ad3615d88',

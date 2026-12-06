@@ -3,18 +3,23 @@ import test from 'node:test';
 import agents, {factories} from '../agent-kit/registry.js';
 import {isModelId, isSelectableModel, modelsForChoice} from '../lab/table-agents.js';
 import {HostSession} from '../session.js';
+import {roomModelOption,modelSummary} from '../model-picker.js';
 import {chipManifest} from '../chip-play.js';
 import {createGame, getSpectatorView} from '../table-deal.js';
 import {chipManifestDigest} from '../supabase/functions/chip-hand/hand.js';
-import {beginOffer} from '../supabase/functions/public-lobby/deals.js';
+import {advanceDeals,beginOffer} from '../supabase/functions/public-lobby/deals.js';
 
-const old = 'astra_62_v4', updated = 'astra_62_v4_1', opus = 'claude_opus55_v4';
+const old = 'astra_62_v4_1', updated = 'astra_62_v4_3', opus = 'claude_opus55_v4';
 const previous = [old, opus, opus, old, opus], next = [updated, opus, opus, updated, opus];
 
 test('both Astra engines retain their own factory while only the patch is offered for new hands', () => {
   const legacy = agents.find(a => a.id === old), current = agents.find(a => a.id === updated);
-  assert.equal(legacy?.label, '아스트라 6.2 v4');
-  assert.equal(current?.label, '아스트라 6.2 v4.1');
+  const original = agents.find(a => a.id === 'astra_62_v4');
+  assert.equal(original?.label, '아스트라 6.2 v4');
+  assert.equal(legacy?.label, '아스트라 6.2 v4.1');
+  assert.equal(current?.label, '아스트라 6.2 v4.3');
+  assert.deepEqual(modelsForChoice(original.id), Array(5).fill(updated));
+  assert.equal(isSelectableModel(original.id), false);
   for (const model of [legacy, current]) {
     assert.equal(factories.get(model)?.observationOnly, true);
     assert.equal(isModelId(model.id), true);
@@ -40,7 +45,7 @@ test('upgrading a saved random lineup preserves each Opus seat and leaves manual
   }
 });
 
-test('an outstanding offer and a restored live hand retain v4 until a fresh offer after settlement', async () => {
+test('a pre-series offer and its restored live hand retain v4.1 until the next fresh offer', async () => {
   const room = new HostSession('host', undefined, previous);
   const owner = crypto.randomUUID(), accounts = new Map([[null,owner]]);
   const spec = chipManifest(room.plannedTable(), 'PUB001', owner, accounts);
@@ -66,4 +71,56 @@ test('an outstanding offer and a restored live hand retain v4 until a fresh offe
   assert.notEqual(state.offer.spec.handId, spec.handId);
   assert.deepEqual(spec.models, previous);
   assert.equal(await chipManifestDigest(spec), committed);
+});
+
+for (const publicRoom of [true,false]) test((publicRoom?'public':'private') +
+  ' ranked series pins v4.1 across all ten hands and upgrades only at the next series', () => {
+  const same = Array(5).fill(old), names = ['jun_92','mori','mellow','JH'];
+  let room = new HostSession('host',undefined,same,10,{publicRoom,modelChoice:old});
+  for (let n=1;n<=10;n++) {
+    const plan=room.plannedTable(), game=getSpectatorView(createGame());
+    assert.equal(plan.series.roundNumber,n);
+    assert.deepEqual(plan.models,same);
+    const reply = {handId:crypto.randomUUID(),seriesRoster:1,series:plan.series,models:same,
+      bots:[false,true,true,true,true],revision:0,publicGame:game,
+      rankedBots:[null,...names.map(nickname=>({nickname,model:old}))]};
+    room.startChipHand(reply);
+    room=HostSession.restore(room.handoffState());
+    assert.equal(room.prepareSelectableModels(),false);
+    assert.deepEqual(room.players.slice(1).map(p=>[p.name,p.modelId]),names.map(n=>['AI '+n,old]));
+    const snapshot=room.hostView();
+    assert.match(roomModelOption(snapshot,true),/아스트라 6\.2 v4\.1</);
+    assert.doesNotMatch(modelSummary(snapshot),/v4\.3/);
+    room.syncChipHand({...reply,revision:1,publicGame:{...game,phase:'result',turn:null,
+      bid:{seat:0,points:15,suit:'H'},declarer:0,friend:null,friendKnown:true,
+      result:{won:true,points:15,target:15,declarer:0,friend:null}}});
+    room.returnToRoom();
+    room=HostSession.restore(room.handoffState());
+    if(n<10) {
+      assert.equal(room.prepareSelectableModels(),false);
+      assert.match(modelSummary(room.hostView()),/아스트라 6\.2 v4\.1</);
+    }
+  }
+  assert.equal(room.plannedTable().series.roundNumber,1);
+  assert.deepEqual(room.plannedTable().models,Array(5).fill(updated));
+  assert.equal(room.modelChoice,updated);
+});
+
+test('a rejected pre-release first-hand offer clears without altering the signed manifest',async()=>{
+  const room=new HostSession('host',undefined,previous,10);
+  const owner=crypto.randomUUID(),accounts=new Map([[null,owner]]);
+  const spec=chipManifest(room.plannedTable(),'PUB001',owner,accounts);
+  const digest=await chipManifestDigest(spec);
+  const state={roomCode:'PUB001',host:'host',members:{host:{accountId:owner}},
+    offer:{status:'starting',spec,manifest:digest}};
+  const message='아스트라가 v4.3으로 업데이트되었습니다. 새 경기는 새로고침 후 다시 시작해 주세요.';
+  await advanceDeals(state,room,{start(){throw Object.assign(new Error(message),{status:409});}},10);
+  assert.equal(state.offer,null);
+  assert.equal(state.dealNotice,message);
+  assert.equal(room.chipHandId,null);
+  assert.equal(await chipManifestDigest(spec),digest);
+  beginOffer(state,room,20);
+  assert.deepEqual(state.offer.spec.models,next);
+  assert.notEqual(spec.handId,state.offer.spec.handId);
+  assert.notEqual(await chipManifestDigest(state.offer.spec),digest);
 });
