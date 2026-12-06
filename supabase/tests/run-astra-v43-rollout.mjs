@@ -46,7 +46,12 @@ try{
   // Use the same transaction-scoped public start/settle/consent harness as the
   // existing series regression. A rollback restores even the local test data.
   const fixtures=await readFile(new URL('./series_ai_roster.sql',import.meta.url),'utf8');
-  const fixtureEnd=fixtures.indexOf('do $test$');assert.ok(fixtureEnd>0);await db.exec(fixtures.slice(0,fixtureEnd));
+  const fixtureEnd=fixtures.indexOf('do $test$');assert.ok(fixtureEnd>0);
+  // Commit the test clock's table DDL before measuring the migration's own
+  // lock mode; otherwise the fixture holds ACCESS EXCLUSIVE until rollback.
+  const clockDDL='alter table mighty_private.hands alter column created_at set default clock_timestamp();';
+  const helpers=fixtures.slice(0,fixtureEnd);assert.ok(helpers.includes(clockDDL));
+  await db.exec(clockDDL);await db.exec(helpers.replace(clockDDL,''));
   const u=await uid(),v=await uid(),w=await uid(),guest=await uid(),x=await uid();
   const t=await table(u,'ASTRA1'),other=await table(v,'ASTRA2'),legacy=await table(w,'ASTRA3'),newt=await table(x,'ASTRA4');
   const r1=await start(t,1,u,a);await settle(r1,[4,-1,-1,-1,-1]);
@@ -60,7 +65,7 @@ try{
     // The migration transaction is intentionally still open in this fixture.
     // Reads remain possible, but another updater cannot pass the hand lock.
     const concurrent=await db.connect();
-    try{await concurrent.query('select count(*) from mighty_private.hands');
+    try{await concurrent.query("set statement_timeout='3s'");await concurrent.query('select count(*) from mighty_private.hands');
       await concurrent.query('begin');
       await assert.rejects(()=>concurrent.query('lock table mighty_private.hands in row share mode nowait'),e=>e.code==='55P03');
     }finally{await concurrent.query('rollback');await concurrent.end();}
