@@ -165,6 +165,21 @@ function publicResult(state,session,actor,input,roomId,version,now) {
     messages,cursor:state.chatSeq,offer:member.accountId ? offerFor(state,member.accountId) : null};
 }
 
+// An unchanged room can still have work due without a lobby write (a member
+// lease, a hand revision, a deal timer). Only omit a view when none is pending.
+function unchangedPoll(input,row,actor,accountId,now) {
+  const s = row.state;
+  if (input.op !== 'poll' || !Number.isSafeInteger(input.knownVersion) ||
+      input.knownVersion !== row.revision || input.after !== s.chatSeq ||
+      s.offer || s.nextRound || s.effects.length) return false;
+  const member = s.members[actor], session = s.session;
+  if (!member || member.accountId !== accountId || now - member.seenAt >= HEARTBEAT_MS ||
+      Object.values(s.members).some(m => now - m.seenAt >= LEASE_MS)) return false;
+  if (!session.chipHandId) return !session.round;
+  return session.round && !session.round.result && !session.round.misdealRevealPending &&
+    Number.isInteger(row.chipRevision) && row.chipRevision === session.chipRevision;
+}
+
 async function act(state,session,actor,input,api,now) {
   const member = state.members[actor], id = sessionId(state,actor);
   const {op,wanted,revision} = input;
@@ -266,6 +281,9 @@ export async function operateLobby(input,accountId,api,clock = Date.now) {
     if (input.op === 'leave' && (!row.state || row.roomId !== input.roomId))
       return {left:true,roomId:input.roomId,version:row.revision,serverNow:now};
     if (input.op !== 'join') check(row.roomId === input.roomId && row.state,'테이블이 새로 열렸습니다. 다시 입장해 주세요.',410,'LOBBY_ROOM_CHANGED');
+    if (unchangedPoll(input,row,actor,accountId,now)) {
+      return {roomId:row.roomId,version:row.revision,cursor:row.state.chatSeq,unchanged:true};
+    }
 
     const original = row.state;
     const priorHost = original ? hostAccount(original) : null;

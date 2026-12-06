@@ -37,6 +37,25 @@ test('closing a pending connection never paints its late response',async () => {
   assert.equal(seen.length,0);
 });
 
+test('polls skip a confirmed unchanged view, require a full view on entry and accept older servers',async () => {
+  const calls = [], seen = [];
+  const short = {roomId,version:3,cursor:4,unchanged:true};
+  const revisions = [short,{...response(4),version:3},short,{...short,version:4},
+    {...response(5,[{id:5}]),version:5},response(5),response(5)];
+  const lobby = openPublicLobby({slot:1,credential,initialRoomId:roomId,delay:() => 60000,
+    request:async payload => {calls.push(payload); return revisions.shift();},
+    onState:data => seen.push(data),onError:assert.fail});
+  try {
+    await assert.rejects(lobby.send('poll'),/테이블 정보/);
+    await lobby.send('poll'); await lobby.send('poll');
+    await assert.rejects(lobby.send('poll'),/테이블 정보/);
+    await lobby.send('poll'); await lobby.send('poll'); await lobby.send('poll');
+    assert.equal(seen.length,4);
+    assert.deepEqual(seen[1].messages,[{id:5}]);
+    assert.deepEqual(calls.map(p => p.knownVersion),[undefined,undefined,3,3,3,5,undefined]);
+  } finally {lobby.close();}
+});
+
 test('a reloaded tab verifies its saved membership and starts a fresh live chat cursor',async () => {
   const calls = [], seen = [];
   const lobby = openPublicLobby({slot:2,credential,initialRoomId:roomId,delay:() => 60000,
@@ -48,6 +67,27 @@ test('a reloaded tab verifies its saved membership and starts a fresh live chat 
     assert.deepEqual(calls.map(c => [c.op,c.roomId,c.after]),[['poll',roomId,undefined],['poll',roomId,7]]);
     assert.deepEqual(seen[0],[]);
   } finally { lobby.close(); }
+});
+
+test('a view that failed to apply is fetched in full again, with the last processed chat cursor', async () => {
+  const calls = [], received = [];
+  let fail = true;
+  const lobby = openPublicLobby({slot:2,credential,delay:() => 60000,onError:assert.fail,
+    request:async p => {
+      calls.push(p);
+      return p.op === 'join' ? {...response(4),version:3} : {...response(5,[{id:5}]),version:4};
+    },
+    onState:data => {
+      if (data.version === 4 && fail) {fail = false; throw Error('render failed');}
+      received.push(...data.messages);
+    }});
+  try {
+    await lobby.send('join',{name:'테스트'});
+    await assert.rejects(lobby.send('poll'),/render failed/);
+    await lobby.send('poll');
+    assert.deepEqual(calls.slice(1).map(p => [p.knownVersion,p.after]),[[3,4],[undefined,4]]);
+    assert.deepEqual(received,[{id:5}]);
+  } finally {lobby.close();}
 });
 
 test('consent covers the current seat, reserved seat or actual spectator host, and the selected rules',() => {

@@ -61,6 +61,7 @@ export function mayConfirmPublicDeal(view, offer, room, account) {
 export function openPublicLobby({slot,credential,initialRoomId,request,onState,onError,delay}) {
   const controller = new AbortController();
   let roomId = initialRoomId, cursor = initialRoomId ? undefined : 0;
+  let version = null;
   let timer, polling = false, active = true, warned = false, firstReply = true;
   let queue = Promise.resolve();
   // A mutation and a poll share one cursor. Process complete replies in order
@@ -69,6 +70,7 @@ export function openPublicLobby({slot,credential,initialRoomId,request,onState,o
     const task = queue.then(async () => {
       if (!active) throw new Error('테이블에서 나왔습니다.');
       const payload = {...fields,slot,credential,roomId,op,after:cursor};
+      if (op === 'poll' && version !== null) payload.knownVersion = version;
       if (op !== 'poll') payload.requestId ??= crypto.randomUUID();
       const unlink = relayAbort(signal,controller);
       let data;
@@ -76,15 +78,24 @@ export function openPublicLobby({slot,credential,initialRoomId,request,onState,o
       finally { unlink(); }
       if (!active) throw new Error('테이블에서 나왔습니다.');
       if (op === 'leave') return data;
+      if (!firstReply && op === 'poll' && version !== null && data.unchanged === true &&
+          data.roomId === roomId && data.version === version && data.cursor === cursor) {
+        warned = false;
+        return data;
+      }
       if (!data.roomId || (roomId && data.roomId !== roomId) || !data.view) {
         throw new Error('테이블 정보를 확인하지 못했습니다. 다시 입장해 주세요.');
       }
       roomId = data.roomId;
-      if (Number.isSafeInteger(data.cursor)) cursor = Math.max(cursor ?? 0,data.cursor);
-      warned = false;
       // A new visit starts at the live head. Its older messages come only
       // from the device's own chat log, including after a tab reload.
+      // If applying the view fails, the next poll must fetch the full view
+      // again and resume from the last chat cursor we actually processed.
+      version = null;
       onState(firstReply ? {...data,messages:[]} : data,op);
+      version = Number.isSafeInteger(data.version) && data.version >= 0 ? data.version : null;
+      if (Number.isSafeInteger(data.cursor)) cursor = Math.max(cursor ?? 0,data.cursor);
+      warned = false;
       firstReply = false;
       return data;
     });

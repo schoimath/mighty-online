@@ -1,4 +1,4 @@
-import {commonModelChoice, modelForNewHand, modelInfo, MODEL_CATALOG} from './lab/table-agents.js';
+import {commonModelChoice, modelForNewHand, modelInfo, MODEL_CATALOG} from './lab/model-catalog.js';
 
 const choices = [{id:'random', label:'랜덤', description:'자리마다 아스트라 v4.3과 Opus v4 중 하나를 무작위로 배정합니다.'}, ...MODEL_CATALOG];
 const escape = value => String(value ?? '').replace(/[&<>"']/g,

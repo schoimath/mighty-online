@@ -313,6 +313,55 @@ test('a jsonb-equivalent checkpoint does not write for idle polls',async () => {
   assert.equal(l.row.revision,revision);
 });
 
+test('compact lobby polls require the same edition, member, cursor and current revision',async () => {
+  const l = lobby();
+  const full = await l.call(founder,'join');
+  const known = {knownVersion:full.version,after:full.cursor};
+  assert.deepEqual(await l.call(founder,'poll',known),
+    {roomId:full.roomId,version:full.version,cursor:full.cursor,unchanged:true});
+  await assert.rejects(l.call({...founder,id:guest.id},'poll',known),{status:403});
+  await assert.rejects(l.call(observer,'poll',known),{status:410});
+  await assert.rejects(l.call(founder,'poll',{...known,roomId:crypto.randomUUID()}),{code:'LOBBY_ROOM_CHANGED'});
+  assert.ok((await l.call(founder,'poll')).view); // Existing clients always receive the full view.
+  const chat = await l.call(founder,'chat',{text:'새 메시지'});
+  assert.equal((await l.call(founder,'poll',known)).messages[0].text,'새 메시지');
+  assert.equal((await l.call(founder,'poll',{...known,knownVersion:chat.version})).messages.length,1);
+  l.elapse(20_000);
+  const renewed = await l.call(founder,'poll',{knownVersion:chat.version,after:chat.cursor});
+  assert.ok(renewed.version > chat.version && renewed.view);
+  const offer = await l.call(founder,'start');
+  assert.equal((await l.call(founder,'poll',{knownVersion:offer.version,after:offer.cursor})).offer.handId,offer.offer.handId);
+});
+
+test('compact polls still consult changed chip revisions, reveal timers and expired visitors',async () => {
+  const l = lobby();
+  await l.call(founder,'join');
+  await l.call(observer,'join');
+  const {offer} = await l.call(founder,'start');
+  const start = await l.call(founder,'ready',{accepted:true,handId:offer.handId});
+  let chipRevision = l.row.state.session.chipRevision;
+  l.api.read = async () => ({...structuredClone(l.row),chipRevision});
+  const known = {knownVersion:start.version,after:start.cursor};
+  assert.equal((await l.call(founder,'poll',known)).unchanged,true);
+  chipRevision++;
+  const original = await l.api.chips.read();
+  const visible = {...original,revision:chipRevision,publicGame:{...original.publicGame,dealNo:2}};
+  let next = {...visible,publicGame:{...visible.publicGame,turn:null,misdealRevealPending:true,lastMisdeal:{until:2000}}};
+  l.api.chips.read = async () => next;
+  const reveal = await l.call(founder,'poll',known);
+  assert.equal(reveal.view.game.misdealRevealPending,true);
+  l.elapse(1000);
+  next = visible;
+  const after = await l.call(founder,'poll',{knownVersion:reveal.version,after:reveal.cursor});
+  assert.equal(after.view.game.turn,visible.publicGame.turn);
+  l.elapse(110_000);
+  const renew = await l.call(founder,'poll',{knownVersion:after.version,after:after.cursor});
+  l.elapse(9000);
+  const expired = await l.call(founder,'poll',{knownVersion:renew.version,after:renew.cursor});
+  assert.ok(expired.view);
+  assert.equal(Object.keys(l.row.state.members).length,1);
+});
+
 test('public lobby rejects invalid user tokens before service-role access',async () => {
   const urls = [];
   const handler = lobbyHandler({url:'https://test.invalid',publicKey:'publishable',serviceKey:'secret',

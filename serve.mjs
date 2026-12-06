@@ -27,6 +27,9 @@ createServer(async (req, res) => {
     const path = decodeURIComponent(url.pathname);
     if (previewRegistry !== null) {
       const js = {'Content-Type':mime['.js'], 'Cache-Control':'no-store'};
+      // Evaluate an uninstalled --agent only inside the preview browser.
+      if (path === '/agent-kit/model-metadata.js') return res.writeHead(200, js).end(
+        "import agents from './registry.js'; export default agents.map(({id,label,description}) => ({id,label,description}));");
       if (path === '/agent-kit/local-model.js') return res.writeHead(200, js).end(localModel);
       if (path === '/agent-kit/registry.js' && !url.searchParams.has('installed')) {
         return res.writeHead(200, js).end(previewRegistry);

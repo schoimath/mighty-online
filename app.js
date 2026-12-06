@@ -7,7 +7,6 @@ import {canWatchAfterHostFailure, listPublicRooms, readPublicHand, reserveDirect
 import {subscribeDirectoryEvents} from './directory-events.js';
 import {lobbyCredential, mayConfirmPublicDeal, openPublicLobby, requestPublicLobby} from './public-lobby-client.js';
 import {renderPublicTables, renderPublicAudience, publicTableName} from './public-room-ui.js';
-import {HostSession} from './session.js';
 import {hostBackups, validBackup} from './host-transfer.js';
 import {chatText, setupChat} from './chat.js';
 import {clearDeviceChat} from './chat-device.js';
@@ -1637,6 +1636,8 @@ async function startRound() {
   }
 }
 
+// Public chip tables run their AI on the server. Only a local host needs this engine.
+const loadSession = () => import('./session.js');
 function openPracticeSetup() {
   const replay = mode === 'practice' && authority?.round?.phase === 'result';
   const board = replay ? snapshot.scoreboard : null;
@@ -1646,7 +1647,8 @@ function openPracticeSetup() {
     paceSetting(replay ? authority.pace : roomPreferences().pace) + modelSettings(replay ? authority.modelChoice : undefined,canSetLimit) +
     ruleEditor(replay ? activeRules() : DEFAULT_RULES) +
     '<button type="submit" class="primary-button form-submit" id="start-practice">연습 시작</button></form>');
-  $('practice-setup').onsubmit = event => {
+  if (!replay) void loadSession().catch(() => {}); // Prefetch while the player chooses options.
+  $('practice-setup').onsubmit = async event => {
     event.preventDefault();
     const rules = readRules(event.currentTarget);
     const modelChoice = event.currentTarget.elements.modelChoice?.value ?? authority?.modelChoice;
@@ -1659,9 +1661,24 @@ function openPracticeSetup() {
       authority.setRules(rules);
       authority.setModelChoice(modelChoice);
     } else {
+      const form = event.currentTarget, button = form.querySelector('#start-practice'), revision = dialogRevision;
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = '연습 준비 중…';
+      let HostSession;
+      try { ({HostSession} = await loadSession()); }
+      catch {
+        if (dialogRevision === revision) {
+          button.disabled = false;
+          button.textContent = '연습 시작';
+          toast('연습 게임을 불러오지 못했습니다. 다시 시도해 주세요.');
+        }
+        return;
+      }
+      if (dialogRevision !== revision || !$('modal').open) return;
       pauseDirectory();
       mode = 'practice';
-      authority = new HostSession(nickname, rules, undefined, selectedLimit(event.currentTarget), {pace, modelChoice, practiceReplay:true});
+      authority = new HostSession(nickname, rules, undefined, selectedLimit(form), {pace, modelChoice, practiceReplay:true});
     }
     closeModal();
     startRound();
@@ -1756,6 +1773,8 @@ async function connectRoom(kind, name, code, signal, {roundLimit, publicRoom, in
   let link;
   pauseDirectory();
   if (kind === 'create') {
+    const {HostSession} = await loadSession();
+    if (!active()) return;
     const preferences = roomPreferences();
     let session, committedDeal;
     const createSession = () => new HostSession(name, preferences.rules, undefined, roundLimit,

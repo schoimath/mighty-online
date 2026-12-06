@@ -64,6 +64,19 @@ test('the Mighty fanfare has a clear attack, sustained chord, and a silent tail 
   }
 });
 
+test('the optimized horn and drum mix keeps the original samples at the attack, chord and tail', () => {
+  const times = [.048, .18, .30, .35, .80];
+  for (const [rate, reference] of [
+    [22050, [-.137282282, .108034022, .046327140, -.074220262, .006040429]],
+    [44100, [-.134729460, .114408411, .047188219, -.077268645, .005927453]],
+    [48000, [-.136031747, .111019440, .046067324, -.073401794, .006789804]]
+  ]) {
+    const samples = new Float32Array(Math.ceil(rate * fanfareSeconds));
+    fillMightyFanfare(samples, rate);
+    times.forEach((time,i) => assert.ok(Math.abs(samples[Math.round(time * rate)] - reference[i]) < 2e-7));
+  }
+});
+
 test('Mighty goes through table sound controls and reuses its rendered buffer', async t => {
   const listeners = new Map(), played = [], buffers = [];
   const document = {hidden:false, addEventListener:(name,cb) => listeners.set(name,cb)};

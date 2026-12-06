@@ -1,5 +1,5 @@
 import {DEFAULT_TABLE_RULES as DEFAULT_RULES,validateTableRules as validateRules} from './table-deal.js';
-import {commonModelChoice, isSelectableModel, modelForNewHand} from './lab/table-agents.js';
+import {commonModelChoice, isSelectableModel, modelForNewHand} from './lab/model-catalog.js';
 import {normalizeGameSpeed} from './table-timing.js';
 
 const storageKey = 'mighty-room-preferences';

@@ -17,6 +17,7 @@ const labels = { bid: "경매", discard: "카드 교환", friend: "프렌드 지
 const roleLabels = { declarer: "주공", friend: "프렌드", opposition: "야당" };
 const chipNumber = new Intl.NumberFormat('ko-KR');
 const cache = new WeakMap();
+const renderedSeat = new WeakMap();
 const TRICK_HOLD_MS = 810;
 const COLLECT_MS = 390;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -167,7 +168,11 @@ export function updateSeatBalances(container, seatBalances) {
   if (ui.latest?.phase !== 'result') ui.preResultBalances = seatBalances;
   for (const badge of container.querySelectorAll('[data-chip-seat]')) {
     const text = balanceText(seatBalances?.[Number(badge.dataset.chipSeat)]);
-    if (badge.lastElementChild.textContent !== text) badge.lastElementChild.textContent = text;
+    if (badge.lastElementChild.textContent !== text) {
+      badge.lastElementChild.textContent = text;
+      // Chip-only updates bypass renderTable. Its next frame must compare against the live badge.
+      renderedSeat.delete(badge.closest(".g-seat"));
+    }
     badge.hidden = !text;
   }
 }
@@ -214,7 +219,7 @@ function seatMarkup(ui, nameAt) {
       call = `<span class="g-seat-call">${value}</span>`;
     }
     return `<div class="g-seat g-seat-${offset} ${isTurn ? "g-seat-active" : ""} ${leader ? "g-seat-bidder" : ""} ${resolving?.winner === seat ? "g-trick-winner" : ""}" data-seat="${seat}" data-seat-role="${visibleRole(view, seat)}" role="group" aria-label="${escapeHtml(name)} 자리${model ? ' · ' + escapeHtml(model) : ''}"${model ? ' title="' + escapeHtml(model) + '"' : ""}><div class="g-seat-head">${header}</div>${call}${seatPile(view, seat)}${modelLine}</div>`;
-  }).join("");
+  });
 }
 function setFlightOffset(element, prefix, from, to) {
   const x = from.left + from.width / 2 - to.left - to.width / 2;
@@ -307,7 +312,20 @@ function renderTable(ui, nameAt) {
   const {view, root, resolving} = ui;
   const felt = root.querySelector(".g-felt");
   felt.dataset.phase = view.phase;
-  felt.querySelector(".g-seats").innerHTML = seatMarkup(ui, nameAt);
+  const seats = felt.querySelector(".g-seats");
+  const rows = seatMarkup(ui, nameAt);
+  // Clocks update their text independently. Unchanged seats can keep that DOM between plays.
+  if (!seats.firstElementChild) {
+    seats.innerHTML = rows.join("");
+    rows.forEach((html, i) => renderedSeat.set(seats.children[i], html));
+  } else {
+    rows.forEach((html, i) => {
+      const node = seats.children[i];
+      if (renderedSeat.get(node) === html) return;
+      node.outerHTML = html;
+      renderedSeat.set(seats.children[i], html);
+    });
+  }
   renderAuctionCalls(ui, felt, nameAt);
   const caption = felt.querySelector(".g-trick-result");
   caption.hidden = !resolving;
@@ -1130,8 +1148,9 @@ function submit(ui, kind) {
   }
 }
 function bind(ui) {
+  const on = (type, listener) => ui.root.addEventListener(type, listener, {signal:ui.listeners.signal});
   ui.onPhoneLayout = () => { if (ui.view?.phase === "discard") redraw(ui); };
-  ui.root.addEventListener("animationend", event => {
+  on("animationend", event => {
     if (event.animationName === "g-send-card-back") event.target.remove();
     if (event.animationName === "g-deal-card") event.target.closest(".g-hand-card")?.classList.remove("g-deal");
     if (event.animationName === "g-play-card") {
@@ -1139,10 +1158,10 @@ function bind(ui) {
       if (motionEnabled()) playTableSound(event.target.dataset.landingSound || "play");
     }
   });
-  ui.root.addEventListener("animationcancel", event => {
+  on("animationcancel", event => {
     if (event.animationName === "g-play-card") event.target.classList.remove("g-play-enter");
   });
-  ui.root.addEventListener("click", async event => {
+  on("click", async event => {
     if (!ui.root.querySelector(".g-screen")) return;
     const el = event.target.closest("button");
     if (!el || el.disabled) return;
@@ -1201,13 +1220,13 @@ function bind(ui) {
       }
     }
   });
-  ui.root.addEventListener("keydown", event => {
+  on("keydown", event => {
     if (event.key === "Escape" && ui.pendingCard && event.target.closest(".g-hand")) {
       event.preventDefault();
       cancelPlay(ui);
     }
   });
-  ui.root.addEventListener("change", event => {
+  on("change", event => {
     const el = event.target;
     if (el.matches('[data-table-pace]')) {
       if (!el.disabled && ui.options.onPaceChange) ui.options.onPaceChange(el.value);
@@ -1368,6 +1387,9 @@ export function clearGame(container) {
   ui.completedTricks = ui.playbackHandId = ui.playShownAt = ui.timer = null;
   ui.preResultBoard = ui.preResultBalances = null;
   ui.decisionObserver?.disconnect();
+  ui.decisionObserver = ui.options = null;
+  ui.listeners.abort();
+  cache.delete(container);
   phoneLayout.removeEventListener("change", ui.onPhoneLayout);
   ui.auctionTimer = null;
   ui.resultWasShown = false;
@@ -1430,7 +1452,7 @@ function holdMisdealReveal(ui, view) {
 export function renderGame(container, publicView, options = {}) {
   let ui = cache.get(container);
   if (!ui) {
-    ui = { root: container };
+    ui = { root: container, listeners: new AbortController() };
     cache.set(container, ui);
     bind(ui);
   }
