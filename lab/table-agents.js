@@ -1,14 +1,14 @@
-import agents, {factories} from '../agent-kit/registry.js?v=1.2.20261206232759';
-import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.2.20261206232759';
-import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.2.20261206232759';
-import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.2.20261206232759';
-import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.2.20261206232759';
+import agents, {factories} from '../agent-kit/registry.js?v=1.2.20261207122528';
+import {checkAgent, invokePolicy, runAgent} from '../agent-kit/protocol.js?v=1.2.20261207122528';
+import {compactTurn, expandTurn} from '../agent-kit/compact-turns.mjs?v=1.2.20261207122528';
+import {modelRuntime} from '../agent-kit/model-runtime.js?v=1.2.20261207122528';
+import {withTableStrategy, tableStrategyView, tablePlayView, modelOutput} from './table-strategy.js?v=1.2.20261207122528';
 import {rngFor} from './game.js';
-import {contractSearchAction} from './contract-search.js?v=1.2.20261206232759';
+import {contractSearchAction} from './contract-search.js?v=1.2.20261207122528';
 import {replayBalancedMemory, balancedTurn} from './table-memory.js';
 
-import {DEFAULT_MODEL, hasSeatMemory} from './model-catalog.js?v=1.2.20261206232759';
-export {MODEL_CATALOG, DEFAULT_MODEL, modelForNewHand, modelInfo, isModelId, isSelectableModel, isRandomSeatModel, hasSeatMemory, randomSeatModels, commonModelChoice, modelsForChoice} from './model-catalog.js?v=1.2.20261206232759';
+import {DEFAULT_MODEL, hasSeatMemory} from './model-catalog.js?v=1.2.20261207122528';
+export {MODEL_CATALOG, DEFAULT_MODEL, modelForNewHand, modelInfo, isModelId, isSelectableModel, isRandomSeatModel, hasSeatMemory, randomSeatModels, commonModelChoice, modelsForChoice} from './model-catalog.js?v=1.2.20261207122528';
 
 const registered = new Map(agents.map(agent => [checkAgent(agent).id, agent]));
 export const isExternalModel = id => factories.has(registered.get(id));

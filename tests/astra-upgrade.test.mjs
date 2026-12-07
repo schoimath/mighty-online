@@ -9,7 +9,7 @@ import {createGame, getSpectatorView} from '../table-deal.js';
 import {chipManifestDigest} from '../supabase/functions/chip-hand/hand.js';
 import {advanceDeals,beginOffer} from '../supabase/functions/public-lobby/deals.js';
 
-const old = 'astra_62_v4_1', updated = 'astra_62_v4_3', opus = 'claude_opus55_v4';
+const old = 'astra_62_v4_1', updated = 'astra_62_v4_3', opus = 'opus_v4_1';
 const previous = [old, opus, opus, old, opus], next = [updated, opus, opus, updated, opus];
 
 test('both Astra engines retain their own factory while only the patch is offered for new hands', () => {
@@ -73,8 +73,11 @@ test('a pre-series offer and its restored live hand retain v4.1 until the next f
   assert.equal(await chipManifestDigest(spec), committed);
 });
 
-for (const publicRoom of [true,false]) test((publicRoom?'public':'private') +
-  ' ranked series pins v4.1 across all ten hands and upgrades only at the next series', () => {
+for (const [old,updated,oldLabel,nextLabel] of [
+  ['astra_62_v4_1','astra_62_v4_3','아스트라 6.2 v4.1','아스트라 6.2 v4.3'],
+  ['claude_opus55_v4','opus_v4_1','Claude Opus 5.5 v4','Claude Opus 5.5 v4.1']
+]) for (const publicRoom of [true,false]) test((publicRoom?'public':'private') +
+  ' ranked series pins '+old+' across ten hands and upgrades only at the next series', () => {
   const same = Array(5).fill(old), names = ['jun_92','mori','mellow','JH'];
   let room = new HostSession('host',undefined,same,10,{publicRoom,modelChoice:old});
   for (let n=1;n<=10;n++) {
@@ -89,8 +92,8 @@ for (const publicRoom of [true,false]) test((publicRoom?'public':'private') +
     assert.equal(room.prepareSelectableModels(),false);
     assert.deepEqual(room.players.slice(1).map(p=>[p.name,p.modelId]),names.map(n=>['AI '+n,old]));
     const snapshot=room.hostView();
-    assert.match(roomModelOption(snapshot,true),/아스트라 6\.2 v4\.1</);
-    assert.doesNotMatch(modelSummary(snapshot),/v4\.3/);
+    assert.ok(roomModelOption(snapshot,true).includes(oldLabel+'<'));
+    assert.ok(!modelSummary(snapshot).includes(nextLabel));
     room.syncChipHand({...reply,revision:1,publicGame:{...game,phase:'result',turn:null,
       bid:{seat:0,points:15,suit:'H'},declarer:0,friend:null,friendKnown:true,
       result:{won:true,points:15,target:15,declarer:0,friend:null}}});
@@ -98,7 +101,7 @@ for (const publicRoom of [true,false]) test((publicRoom?'public':'private') +
     room=HostSession.restore(room.handoffState());
     if(n<10) {
       assert.equal(room.prepareSelectableModels(),false);
-      assert.match(modelSummary(room.hostView()),/아스트라 6\.2 v4\.1</);
+      assert.ok(modelSummary(room.hostView()).includes(oldLabel+'<'));
     }
   }
   assert.equal(room.plannedTable().series.roundNumber,1);
