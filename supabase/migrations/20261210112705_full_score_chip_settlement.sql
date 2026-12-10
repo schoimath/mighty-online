@@ -1,6 +1,6 @@
 -- Only new deals change: post full signed personal points, with no balance cap.
 -- Old stake snapshots and settled ledger entries remain intact. The existing
--- next-day recovery at <= 0 is unchanged (a zero balance can play before then).
+-- next-day recovery at <= 0 is unchanged (a positive balance is required to join).
 
 create or replace function public.chips_ready(p_hand uuid,p_room text,p_seat integer,p_manifest text)
 returns boolean language plpgsql security definer set search_path = '' as $$
@@ -16,8 +16,8 @@ begin
   select * into strict wallet from mighty_private.wallets where user_id=actor for update;
   if p_seat >= 0 then
     perform mighty_private.recover(actor);
-    if (select balance from mighty_private.wallets where user_id=actor) < 0 then
-      raise exception '칩 잔액이 음수입니다. 관전하거나 연습할 수 있습니다.' using detail='insufficient_chips';
+    if (select balance from mighty_private.wallets where user_id=actor) <= 0 then
+      raise exception '칩 잔액이 0 이하입니다. 관전하거나 연습할 수 있습니다.' using detail='insufficient_chips';
     end if;
     if wallet.active_hand is not null and wallet.active_hand<>p_hand then
       raise exception '이미 다른 판에 참가 중입니다.' using detail='active_hand';
@@ -72,8 +72,8 @@ begin
     seat_index := coalesce(array_position(ordered_seats,actor)-1,-1);
     if seat_index >= 0 then
       perform mighty_private.recover(actor);
-      if (select balance from mighty_private.wallets where user_id=actor) < 0 then
-        raise exception '참가자의 칩 잔액이 음수입니다.' using detail='insufficient_chips';
+      if (select balance from mighty_private.wallets where user_id=actor) <= 0 then
+        raise exception '참가자의 칩 잔액이 0 이하입니다.' using detail='insufficient_chips';
       end if;
       if wallet.active_hand is not null then
         raise exception '이미 다른 판에 참가 중입니다.' using detail='active_hand';
@@ -239,18 +239,18 @@ begin
         if same_series then
           select p.bot_no into chosen from mighty_private.virtual_leaderboard_profiles p
             where p.bot_no=old_bots[slot] and p.model_id=profile_model and p.series_id=r.series_id
-              and p.active_hand is null and p.balance>=0 for update;
+              and p.active_hand is null and p.balance>0 for update;
         else
           -- The first scoped hand can adopt a previous unreserved opponent.
           select p.bot_no into chosen from mighty_private.virtual_leaderboard_profiles p
             where p.bot_no=old_bots[slot] and p.model_id=profile_model and p.series_id is null
-              and p.active_hand is null and p.balance>=0 for update skip locked;
+              and p.active_hand is null and p.balance>0 for update skip locked;
         end if;
       end if;
     end if;
     if chosen is null then
       select p.bot_no into chosen from mighty_private.virtual_leaderboard_profiles p
-        where p.model_id=profile_model and p.bot_no is not null and p.series_id is null and p.active_hand is null and p.balance>=0
+        where p.model_id=profile_model and p.bot_no is not null and p.series_id is null and p.active_hand is null and p.balance>0
           and (not same_series or p.bot_no is distinct from old_bots[slot])
           and (not scoped or prior.id is null or not exists(select 1 from generate_series(1,5) x
             where x<>slot and h.seats[x] is null and old_bots[x]=p.bot_no and old_models[x]=new_models[x]))
@@ -285,7 +285,7 @@ begin
   else
     -- Detach bankrupt players now, even if they recover before the next deal.
     update mighty_private.virtual_leaderboard_profiles set series_id=null
-      where series_id=r.series_id and balance<0;
+      where series_id=r.series_id and balance<=0;
   end if;
   return null;
 end;

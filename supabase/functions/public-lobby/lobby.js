@@ -300,7 +300,7 @@ export async function operateLobby(input,accountId,api,clock = Date.now) {
 
     const member = state.members[actor];
     if(!member && !state.effects.length && !['join','leave'].includes(input.op)){
-      if(state.emptyExits?.includes(actor))check(false,'정산 후 칩 잔액이 음수가 되어 로비로 돌아왔습니다.',410,'NO_CHIPS');
+      if(state.emptyExits?.includes(actor))check(false,'정산 후 칩 잔액이 0 이하가 되어 로비로 돌아왔습니다.',410,'NO_CHIPS');
       if(state.idleExits?.includes(actor))check(false,'3분 동안 입력이 없어 로비로 돌아왔습니다.',410,'TABLE_IDLE');
     }
     if (member) check(member.accountId === accountId,'입장에 사용한 계정으로 다시 로그인해 주세요.',403);
@@ -376,7 +376,7 @@ export async function operateLobby(input,accountId,api,clock = Date.now) {
     }
     if ((abandoned && input.op === 'join') || maintenance || state.effects.length || state.offer?.status === 'starting') continue;
     if(!state.members[actor] && !['leave','join'].includes(input.op)) {
-      if(state.emptyExits?.includes(actor))check(false,'정산 후 칩 잔액이 음수가 되어 로비로 돌아왔습니다.',410,'NO_CHIPS');
+      if(state.emptyExits?.includes(actor))check(false,'정산 후 칩 잔액이 0 이하가 되어 로비로 돌아왔습니다.',410,'NO_CHIPS');
       if(member && idle(member,now))check(false,'3분 동안 입력이 없어 로비로 돌아왔습니다.',410,'TABLE_IDLE');
       check(false,'입장 시간이 만료되었습니다. 테이블에 다시 입장해 주세요.',410,'LOBBY_MEMBERSHIP_EXPIRED');
     }
