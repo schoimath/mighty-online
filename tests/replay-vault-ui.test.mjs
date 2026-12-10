@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createReplayVault} from '../replay-vault-client.js';
 import {practiceReviewMarkup} from '../practice-review-ui.js';
-import {hallWinners, publicPlayerLabel, scoreLabel, vaultDetails} from '../replay-vault-ui.js';
+import {hallBaseChipLabel,hallWinners, publicPlayerLabel, scoreLabel, vaultDetails} from '../replay-vault-ui.js';
 const own='00000000-0000-4000-8000-000000000001', hand='00000000-0000-4000-8000-000000000002';
 const ok=data=>({ok:true,status:200,json:async()=>data});
 const client=()=>({url:'https://example.invalid',publishableKey:'public',state:{user:{id:own}},accessToken:async()=>'test'});
@@ -124,4 +124,12 @@ test('the result scene uses the real personal settlement and never puts it on a 
   assert.doesNotMatch(practiceReviewMarkup(step,{...r,kind:'official-public'},false),/내 정산|\+320점/);
   assert.doesNotMatch(practiceReviewMarkup(step,{...r,settledScore:undefined},false),/내 정산/);
   assert.match(practiceReviewMarkup(step,{...r,settledScore:undefined,scoringVersion:'contract-reward-13-v3'},false),/승리 <b>\+160점/);
+});
+
+test('hall reference chips remove only recorded misdeal doubles, never divide the transferred chips',()=>{
+  for(const [score,misdealDoubles,settledScore,label] of [
+    ['128',2,'1','딜미스 제외 +32칩'],['128',0,'1','딜미스 제외 +128칩'],
+    ['9007199254740996',2,'1','딜미스 제외 +2,251,799,813,685,249칩'],
+    ['126',2,'1',''],['128',undefined,'1',''],['128',-1,'1','']
+  ])assert.equal(hallBaseChipLabel({score,misdealDoubles,settledScore}),label);
 });

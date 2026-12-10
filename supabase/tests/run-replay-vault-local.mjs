@@ -323,13 +323,22 @@ try{
   assert.equal(await one('select count(*)::int v from mighty_private.replay_entries where hand_id=$1',[weak]),0);
   await call('save',owner,same);
   await migration('hall_actual_weekly_rankings');
+  const baseline={};
+  for(const op of ['hall','hall-weekly'])baseline[op]=(await read({op})).rows;
+  await migration('hall_misdeal_chip_detail');
+  for(const op of ['hall','hall-weekly']){
+    const fresh=(await read({op})).rows;
+    assert.deepEqual(fresh.map(({misdealDoubles,...unchanged})=>unchanged),baseline[op]);
+    assert.ok(fresh.every(r=>Number.isInteger(r.misdealDoubles)));
+  }
   const publicId=id=>one('select mighty_private.replay_hall_id($1) v',[id]);
   const all=(await read({op:'hall'})).rows, week=(await read({op:'hall-weekly'})).rows;
+  assert.equal(all[0].misdealDoubles,3);
   assert.equal(all.length,10);assert.equal(all[0].score,'32000');assert.equal(all[0].entryId,await publicId(doubled));
   assert.equal(week.some(r=>r.entryId===all[0].entryId),false);
   const weakId=await publicId(weak), sameId=await publicId(same);
   const w1=week.find(r=>r.entryId===weakId),w2=week.find(r=>r.entryId===sameId);
-  assert.equal(w1.score,'100');assert.equal(w1.place,w2.place);
+  assert.equal(w1.misdealDoubles,0);assert.equal(w1.score,'100');assert.equal(w1.place,w2.place);
   assert.deepEqual(w1.winnerIsTopScorer,[true]);assert.deepEqual(w1.winnerIsAi,[false]);
   assert.equal((await call('public-replay',null,null,weakId)).handId,weak);
   assert.deepEqual(await call('replay',owner,weak),unavailable);

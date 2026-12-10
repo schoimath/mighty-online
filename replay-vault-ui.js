@@ -9,6 +9,14 @@ export function scoreLabel(n) {
   const i=integer(n);
   return i===null?'점수 미확인':(i>0n?'+':'')+i.toLocaleString('ko-KR')+'점';
 }
+export function hallBaseChipLabel(row) {
+  const score=integer(row.score), n=row.misdealDoubles;
+  if(score===null || !Number.isInteger(n) || n<0 || n>63)return '';
+  const factor=1n << BigInt(n);
+  if(score%factor!==0n)return '';
+  const base=score/factor;
+  return '딜미스 제외 '+(base>0n?'+':'')+base.toLocaleString('ko-KR')+'칩';
+}
 export function publicPlayerLabel(n) {return typeof n==='string' && n.trim()?n.trim().slice(0,32):'플레이어';}
 export function hallWinners({winners,winnerIsAi,winnerIsTopScorer}) {
   if(!Array.isArray(winners))return [];
@@ -61,7 +69,11 @@ export function openReplayVault({vault,getOwner,onReview,onLogin,start='hall'}) 
       if(tab!=='bookmarks')head.append(el('span','vault-place',(r.place??(i+1))+'위'));
       const shown=r.score;
       const score=el('strong',integer(shown)<0n?'replay-lost':'replay-won','실제 득점 '+scoreLabel(shown));
-      head.append(score);
+      const detail=publicTab(tab)?hallBaseChipLabel(r):'';
+      if(detail){
+        const stack=el('span','vault-score-stack');
+        stack.append(score,el('small','vault-base-chips',detail));head.append(stack);
+      }else head.append(score);
       const stamp=new Date(r.finishedAt);
       if(Number.isFinite(stamp.getTime())){const tm=el('time',null,date.format(stamp));tm.dateTime=stamp.toISOString();head.append(tm);}
       info.append(head);
