@@ -1,5 +1,5 @@
 // Build-time metadata keeps model weights out of browsers that never run an AI.
-import metadata from '../agent-kit/model-metadata.js?v=1.2.20261210165918';
+import metadata from '../agent-kit/model-metadata.js?v=1.2.20261210171507';
 
 // Existing hand manifests keep the model that was assigned at the deal.
 const knownModels = [
@@ -9,9 +9,9 @@ const knownModels = [
 export const MODEL_CATALOG = [];
 // Retain the original factory for signed hands. Upgrade only when choosing
 // a lineup for a new hand, before any participant approves its manifest.
-const currentAstra = 'astra_62_v4_4';
+const currentAstra = 'astra_62_v4_4_1';
 const currentOpus = 'opus_v4_1';
-const retiredAstra = new Set(['astra_62_v4','astra_62_v4_1','astra_62_v4_3']);
+const retiredAstra = new Set(['astra_62_v4','astra_62_v4_1','astra_62_v4_3','astra_62_v4_4']);
 export const modelForNewHand = id => retiredAstra.has(id) ? currentAstra :
   id === 'claude_opus55_v4' ? currentOpus : id;
 for (const {id, label, description} of metadata) {

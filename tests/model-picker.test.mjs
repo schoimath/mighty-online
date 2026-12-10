@@ -5,7 +5,7 @@ import {modelLabel, modelSettings, roomModelOption} from '../model-picker.js';
 import {roomPreferences} from '../room-preferences.js';
 
 const v3 = ['astra_62_v3', 'claude_opus55_v3'];
-const v4 = ['astra_62_v4_4', 'opus_v4_1'];
+const v4 = ['astra_62_v4_4_1', 'opus_v4_1'];
 const active = [...v3, ...v4];
 const retired = ['contract_search', 'recurrent_balanced', 'heuristic'];
 
@@ -32,8 +32,8 @@ test('old browser settings migrate to random and current choices persist', t => 
   const storage = {getItem:() => JSON.stringify(saved)};
   Object.defineProperty(globalThis, 'localStorage', {configurable:true, value:storage});
   t.after(() => original ? Object.defineProperty(globalThis, 'localStorage', original) : delete globalThis.localStorage);
-  for (const id of [...retired, ...active, 'astra_62_v4', 'astra_62_v4_1', 'astra_62_v4_3', 'claude_opus55_v4']) {
-    const expected = ['astra_62_v4','astra_62_v4_1','astra_62_v4_3'].includes(id) ? v4[0] : id === 'claude_opus55_v4' ? v4[1] : active.includes(id) ? id : 'random';
+  for (const id of [...retired, ...active, 'astra_62_v4', 'astra_62_v4_1', 'astra_62_v4_3', 'astra_62_v4_4', 'claude_opus55_v4']) {
+    const expected = ['astra_62_v4','astra_62_v4_1','astra_62_v4_3','astra_62_v4_4'].includes(id) ? v4[0] : id === 'claude_opus55_v4' ? v4[1] : active.includes(id) ? id : 'random';
     for (const settings of [{modelChoice:id}, {models:Array(5).fill(id)}]) {
       saved = settings;
       assert.equal(roomPreferences().modelChoice, expected);
