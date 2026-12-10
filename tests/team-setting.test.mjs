@@ -192,3 +192,20 @@ test('a real seven-trick history leaves trump K and Q ambiguous, and both deals 
     assert.deepEqual(out.steps.at(-1).result,g.result);
   }
 });
+
+test('a side-suit winner followed by the last trump survives an early Mighty overtake',()=>{
+  const g=game([['D5','H4'],['SA','S2'],['S3','S4'],['S5','S6'],['S7','C2']],
+    {call:{kind:'card',card:'SA'},friendKnown:false,friend:1,discarded:['D9','C7','H9']});
+  const verdict=analyzeSetting(g,{maxWork:64});
+  assert.equal(verdict.teamSweep,true);
+  assert.deepEqual(verdict.line,[{card:'D5'},{card:'H4'}]);
+  assert.ok(fixedLineWorks(g,verdict.line));
+  const alternative=structuredClone(g);
+  [alternative.discarded[0],alternative.hands[4][1]]=[alternative.hands[4][1],alternative.discarded[0]];
+  assert.equal(analyzeSetting(alternative).success,false);
+  // An observer at the same seat who did not bury must see the same inputs in both deals.
+  for(const v of [g,alternative])Object.assign(v,{declarer:2,friendKnown:true,friend:null,call:{kind:'none'}});
+  assert.deepEqual(settingPosition(g),settingPosition(alternative));
+  assert.deepEqual(settingPosition(g).discarded,[]);
+  assert.deepEqual(analyzeSetting(g),analyzeSetting(alternative));
+});

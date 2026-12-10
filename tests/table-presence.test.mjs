@@ -12,8 +12,9 @@ test('only input extends a visit, including after suspension; each visit expires
   p.sync(1);now+=180000;p.check();assert.deepEqual(expired,[0,1]);
 });
 test('only a settled participant with a known nonpositive balance leaves for lack of chips',()=>{
-  const d={game:{result:{}},seat:2,seatBalances:[4,null,0,11,100]};
+  const d={game:{result:{}},seat:2,seatBalances:[4,null,-15,0,100]};
   assert.equal(settledWithoutChips(d),true);
+  assert.equal(settledWithoutChips({...d,seat:3}),false);
   assert.equal(settledWithoutChips({...d,seat:-1}),false);
   assert.equal(settledWithoutChips({...d,game:{}}),false);
   assert.equal(settledWithoutChips({...d,seat:1}),false);

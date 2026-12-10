@@ -111,5 +111,34 @@ try{
     }finally{await other.end();}
   }else{await settle(race,raw);}
   eq(+(await val('select mighty_private.chip_issuance_status() v')).difference,0);
+  // Roll forward on a disposable instance. A hand dealt under the prior rule
+  // must settle under that rule, even when its final request arrives after migration.
+  // Finish the previous fixture block's room leases before opening new tables.
+  await db.exec("update mighty_private.directory_slots set expires_at=clock_timestamp()-interval '2 days' where room_id is not null; select mighty_private.expire_ai_series()");
+  const legacy1=await user(),lt=await table(legacy1,'FULL01');await adjust(legacy1,-999);
+  const inFlight=await start(lt,legacy1);
+  await migration('astra_v44_rollout'); await migration('astra_v441_rollout');
+  await migration('full_score_chip_settlement');
+  const capped=await settle(inFlight,raw);eq(capped.seatBalances[0],2);eq(capped.state.chipDeltas,[1,-1,0,0,0]);
+  const fresh=await user(),ft=await table(fresh,'FULL02');await adjust(fresh,-999);
+  const plus=await start(ft,fresh);eq(await stakes(plus),null);
+  const win=await settle(plus,raw);eq(win.seatBalances[0],17);
+  const zero=await start(ft,fresh,2);eq((await settle(zero,[-17,5,4,4,4])).seatBalances[0],0);
+  const atZero=await start(ft,fresh,3);eq(atZero.seatBalances[0],0);
+  const minus=await settle(atZero,[-16,4,4,4,4]);eq(minus.seatBalances[0],-16);
+  await assert.rejects(start(ft,fresh,4),e=>e.detail==='insufficient_chips');
+  eq(await val("select delta::int v from mighty_private.chip_entries where hand_id=$1 and user_id=$2",[atZero.hand,fresh]),-16);
+  const rankHuman=await user(),rt=await table(rankHuman,'FULL03'),firstAI=await start(rt,rankHuman);
+  const originalAI=await val('select bot_no v from mighty_private.ranked_ai_seats where hand_id=$1 and seat=1',[firstAI.hand]);
+  const bank=firstAI.seatBalances[1];await settle(firstAI,[bank,-bank,0,0,0]);
+  const kept=await start(rt,rankHuman,2);eq(kept.seatBalances[1],0);
+  eq(await val('select bot_no v from mighty_private.ranked_ai_seats where hand_id=$1 and seat=1',[kept.hand]),originalAI);
+  await settle(kept,[3,-3,0,0,0]);const nextAI=await start(rt,rankHuman,3);
+  eq(await val('select not exists(select from mighty_private.ranked_ai_seats where hand_id=$1 and seat=1 and bot_no=$2) v',[nextAI.hand,originalAI]),true);
+  await settle(nextAI,[0,0,0,0,0]);
+  await db.query("update mighty_private.wallets set recover_on=(now() at time zone 'Asia/Seoul')::date where user_id=$1",[fresh]);
+  await db.query('select mighty_private.recover($1)',[fresh]);eq(await val('select balance::int v from mighty_private.wallets where user_id=$1',[fresh]),100);
+  eq(+(await val('select mighty_private.chip_issuance_status() v')).difference,0);
+  console.log('PASS full signed settlement, old-hand compatibility, zero and negative human/AI entry, recovery and conserved chips.');
   console.log('PASS legacy hands, 2704 cap combinations, one-chip human and ranked AI payouts, mid-hand adjustments, zero-sum common wallet, recovery, idempotent settlement and issuance'+(db.connect?', real simultaneous settlement.':'.'));
 }finally{await db.close();}

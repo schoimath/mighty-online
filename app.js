@@ -250,8 +250,8 @@ function onAccount(state) {
     endReplacedVisit();systemNotice('같은 계정으로 다시 로그인하여 이전 테이블에서 나왔습니다.');
   }
   lastSessionId=state.sessionId??null;
-  if(id && onlineTable() && snapshot?.seat>=0 && !snapshot.spectator && !snapshot.game && state.balance===0)
-    void autoLeaveTable('보유 칩이 0이 되어 로비로 돌아왔습니다.');
+  if(id && onlineTable() && snapshot?.seat>=0 && !snapshot.spectator && !snapshot.game && Number.isSafeInteger(state.balance) && state.balance<0)
+    void autoLeaveTable('칩 잔액이 음수가 되어 로비로 돌아왔습니다.');
   if (id && nickname !== tableName(state.user.nickname)) saveName(tableName(state.user.nickname));
   if (id === lastAccount) return;
   personalDialog?.close();
@@ -279,9 +279,9 @@ async function mayPlay() {
   }
   try {
     const {balance, error} = await accountClient.refreshWallet();
-    if (balance > 0) return true;
+    if (Number.isSafeInteger(balance) && balance >= 0) return true;
     if (balance == null && error) { toast(error); return false; }
-    toast('참가하려면 잔액이 양수여야 합니다. 잔액이 0 이하이면 한국시간 다음 날 100칩이 됩니다.');
+    toast('칩 잔액이 음수이면 새 판에 참가할 수 없습니다. 한국시간 다음 날 100칩으로 복구됩니다.');
   } catch (error) { toast(error.message); }
   return false;
 }
@@ -2304,7 +2304,7 @@ async function enterPublicTable(name, code, signal, options, showStatus) {
       let autoSeatAccount;
       if (account && (empty || room.phase === 'waiting')) {
         const [wallet,handId] = await Promise.all([accountClient.refreshWallet(),lookupActiveHand()]).catch(() => []);
-        if (wallet?.balance > 0 && handId === null && account === accountClient.state.user?.id) autoSeatAccount = account;
+        if (Number.isSafeInteger(wallet?.balance) && wallet.balance >= 0 && handId === null && account === accountClient.state.user?.id) autoSeatAccount = account;
         signal.throwIfAborted();
       }
       return await connectRoom(empty ? 'create' : 'join', actorName, code, signal,

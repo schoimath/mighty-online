@@ -28,7 +28,7 @@ function repository(url,publicKey,serviceKey,bearer,send,actor,sid) {
     activeHand:() => rpc('chips_active_hand',{},true),
     async canPlay() {
       const wallet = await rpc('chip_wallet',{},true);
-      if (!(wallet?.balance > 0)) throw fail('칩이 있는 계정으로 참가할 수 있습니다. 관전은 계속할 수 있습니다.',403);
+      if (!Number.isSafeInteger(wallet?.balance) || wallet.balance<0) throw fail('칩 잔액이 음수이면 새 판에 참가할 수 없습니다. 관전은 계속할 수 있습니다.',403);
     }};
 }
 

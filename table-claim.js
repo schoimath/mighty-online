@@ -151,6 +151,23 @@ export function analyzeSetting(round,{maxWork=36000}={}) {
         return {success:true,line:own.map(card=>({card})),teamSweep:true};
       }
     }
+    // Lead a side-suit winner while every remaining card of ours is a top trump.
+    // If a partner overtakes the first card, even their least helpful return
+    // must lose to our trump or be won by our own side. No sampled deal is used.
+    if (n>=2 && v.call && !(v.call.kind==='first' && !v.friendKnown)) {
+      const enemies=unseen.filter(c=>live(c) && !teamCard(c));
+      for (const move of legalPlays(state(0),own)) {
+        if (move.card===master || move.card==='JK' || move.card[0]===trump) continue;
+        const tail=own.filter(c=>c!==move.card);
+        if (!tail.every(c=>c[0]===trump && c!==master)) continue;
+        const lead=[move], active=jokerActive(state(0),lead);
+        if (enemies.some(c=>strength(c,trump,lead,active)>strength(move.card,trump,lead,active))) continue;
+        if (enemies.includes(master) || (enemies.includes('JK') && tail.some((_,j)=>jokerActive(state(j+1),[])))) continue;
+        const low=Math.min(...tail.map(c=>strength(c,trump,lead,false)));
+        if (enemies.some(c=>c[0]===trump && strength(c,trump,lead,false)>low)) continue;
+        return {success:true,line:[move,...tail.map(card=>({card}))],teamSweep:true};
+      }
+    }
     const line=exact();
     return line ? {success:true,line,teamSweep:true} : {success:false};
   } catch(e) {if(e!==cutoff) throw e;return {success:false,indeterminate:true};}
