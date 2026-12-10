@@ -9,15 +9,15 @@ import {createGame, getSpectatorView} from '../table-deal.js';
 import {chipManifestDigest} from '../supabase/functions/chip-hand/hand.js';
 import {advanceDeals,beginOffer} from '../supabase/functions/public-lobby/deals.js';
 
-const old = 'astra_62_v4_1', updated = 'astra_62_v4_3', opus = 'opus_v4_1';
+const old = 'astra_62_v4_3', updated = 'astra_62_v4_4', opus = 'opus_v4_1';
 const previous = [old, opus, opus, old, opus], next = [updated, opus, opus, updated, opus];
 
 test('both Astra engines retain their own factory while only the patch is offered for new hands', () => {
   const legacy = agents.find(a => a.id === old), current = agents.find(a => a.id === updated);
   const original = agents.find(a => a.id === 'astra_62_v4');
   assert.equal(original?.label, '아스트라 6.2 v4');
-  assert.equal(legacy?.label, '아스트라 6.2 v4.1');
-  assert.equal(current?.label, '아스트라 6.2 v4.3');
+  assert.equal(legacy?.label, '아스트라 6.2 v4.3');
+  assert.equal(current?.label, '아스트라 6.2 v4.4');
   assert.deepEqual(modelsForChoice(original.id), Array(5).fill(updated));
   assert.equal(isSelectableModel(original.id), false);
   for (const model of [legacy, current]) {
@@ -28,6 +28,22 @@ test('both Astra engines retain their own factory while only the patch is offere
   assert.equal(isSelectableModel(old), false);
   assert.equal(isSelectableModel(updated), true);
   assert.deepEqual(modelsForChoice(old), Array(5).fill(updated));
+});
+
+test('a pinned v4.3 and the first public v4.4 take distinct legal plays from a synthetic second-trick position', () => {
+  // Public simulator seed 325701377. Only the declarer's seat observation.
+  const rules={minBid:14,allowFirstFriend:true,allowFirstJokerCall:false,allowLastJoker:false,scoringVersion:'contract-reward-13-v3'};
+  const hand=['SA','S8','H6','C9','C7','C6','C5','C4','JK'];
+  const view={seat:4,hand,knownKitty:['S8','H6','C6'],discarded:['HJ','H5','H3'],
+    bidHistory:[{seat:2,pass:true},{seat:3,pass:true},{seat:4,suit:'C',points:14},{seat:0,pass:true},
+      {seat:1,suit:'D',points:15},{seat:4,suit:'N',points:15},{seat:1,suit:'D',points:16},
+      {seat:4,suit:'N',points:16},{seat:1,pass:true}],
+    contract:{seat:4,suit:'C',points:18},call:{kind:'card',card:'CA'},friendReveal:null,
+    playedTricks:[{winner:4,cards:['SK','S3','S6','S4','S7'].map((card,i)=>({seat:(i+4)%5,card}))}],trick:[],
+    choices:{plays:[...hand.slice(0,-1).map(card=>({card})),...['S','H','D','C'].map(suit=>({card:'JK',suit}))]}};
+  for(const [id,expected] of [[old,{card:'JK',suit:'S'}],[updated,{card:'C4'}]]){
+    assert.deepEqual(agents.find(a=>a.id===id).pickCardToPlay(rules,structuredClone(view)),expected);
+  }
 });
 
 test('upgrading a saved random lineup preserves each Opus seat and leaves manual v3 choices alone', () => {
@@ -45,7 +61,7 @@ test('upgrading a saved random lineup preserves each Opus seat and leaves manual
   }
 });
 
-test('a pre-series offer and its restored live hand retain v4.1 until the next fresh offer', async () => {
+test('a pre-series offer and its restored live hand retain v4.3 until the next fresh offer', async () => {
   const room = new HostSession('host', undefined, previous);
   const owner = crypto.randomUUID(), accounts = new Map([[null,owner]]);
   const spec = chipManifest(room.plannedTable(), 'PUB001', owner, accounts);
@@ -74,7 +90,8 @@ test('a pre-series offer and its restored live hand retain v4.1 until the next f
 });
 
 for (const [old,updated,oldLabel,nextLabel] of [
-  ['astra_62_v4_1','astra_62_v4_3','아스트라 6.2 v4.1','아스트라 6.2 v4.3'],
+  ['astra_62_v4_1','astra_62_v4_4','아스트라 6.2 v4.1','아스트라 6.2 v4.4'],
+  ['astra_62_v4_3','astra_62_v4_4','아스트라 6.2 v4.3','아스트라 6.2 v4.4'],
   ['claude_opus55_v4','opus_v4_1','Claude Opus 5.5 v4','Claude Opus 5.5 v4.1']
 ]) for (const publicRoom of [true,false]) test((publicRoom?'public':'private') +
   ' ranked series pins '+old+' across ten hands and upgrades only at the next series', () => {
@@ -116,7 +133,7 @@ test('a rejected pre-release first-hand offer clears without altering the signed
   const digest=await chipManifestDigest(spec);
   const state={roomCode:'PUB001',host:'host',members:{host:{accountId:owner}},
     offer:{status:'starting',spec,manifest:digest}};
-  const message='아스트라가 v4.3으로 업데이트되었습니다. 새 경기는 새로고침 후 다시 시작해 주세요.';
+  const message='아스트라가 v4.4로 업데이트되었습니다. 새 경기는 새로고침 후 다시 시작해 주세요.';
   await advanceDeals(state,room,{start(){throw Object.assign(new Error(message),{status:409});}},10);
   assert.equal(state.offer,null);
   assert.equal(state.dealNotice,message);

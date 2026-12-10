@@ -1,5 +1,5 @@
 // Build-time metadata keeps model weights out of browsers that never run an AI.
-import metadata from '../agent-kit/model-metadata.js?v=1.2.20261207122528';
+import metadata from '../agent-kit/model-metadata.js?v=1.2.20261210165918';
 
 // Existing hand manifests keep the model that was assigned at the deal.
 const knownModels = [
@@ -9,9 +9,10 @@ const knownModels = [
 export const MODEL_CATALOG = [];
 // Retain the original factory for signed hands. Upgrade only when choosing
 // a lineup for a new hand, before any participant approves its manifest.
-const currentAstra = 'astra_62_v4_3';
+const currentAstra = 'astra_62_v4_4';
 const currentOpus = 'opus_v4_1';
-export const modelForNewHand = id => id === 'astra_62_v4' || id === 'astra_62_v4_1' ? currentAstra :
+const retiredAstra = new Set(['astra_62_v4','astra_62_v4_1','astra_62_v4_3']);
+export const modelForNewHand = id => retiredAstra.has(id) ? currentAstra :
   id === 'claude_opus55_v4' ? currentOpus : id;
 for (const {id, label, description} of metadata) {
   if (knownModels.some(model => model.id === id)) throw new Error('중복된 AI 모델 ID: ' + id);
