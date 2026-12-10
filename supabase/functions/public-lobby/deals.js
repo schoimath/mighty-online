@@ -87,7 +87,14 @@ export async function advanceDeals(state, session, chips, now) {
   if (!session.chipHandId) return;
   if (session.round?.phase !== 'result' && offer?.status !== 'starting') {
     const receipt = await chips.read(session.chipHandId);
-    if (receipt) session.syncChipHand(receipt);
+    if (receipt) {
+      session.syncChipHand(receipt);
+      if(receipt.humanInput)for(const m of Object.values(state.members)){
+        const acted=receipt.humanInput[m.accountId];
+        if(Number.isFinite(acted) && acted>=(m.joinedAt??0))m.inputAt=Math.max(m.inputAt??0,Math.min(acted,now));
+      }
+      if(receipt.emptyAccounts?.length && receipt.publicGame?.result)state.emptyAccounts=receipt.emptyAccounts;
+    }
   }
   if (session.round?.phase !== 'result' || session.hostView().scoreboard.complete) return;
   if (!state.nextRound || state.nextRound.key !== session.chipHandId) {

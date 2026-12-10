@@ -44,6 +44,58 @@ function lobby() {
   return {call,api,archive,starts,leaves,get row() {return row;},elapse(ms) {time+=ms;}};
 }
 
+test('polls alone do not count as input; the inactive host leaves and transfers authority',async()=>{
+  const l=lobby();
+  await l.call(founder,'join',{activity:1000});await l.call(guest,'join',{activity:1000});
+  for(let n=0;n<5;n++){
+    l.elapse(30000);await l.call(founder,'poll',{activity:1000});await l.call(guest,'poll',{activity:1001+n});
+  }
+  l.elapse(30000);
+  await assert.rejects(l.call(founder,'poll',{activity:999999}),{code:'TABLE_IDLE'});
+  const view=await l.call(guest,'poll');
+  assert.equal(view.isHost,true);assert.equal(Object.keys(l.row.state.members).length,1);
+});
+test('the server removes a broke participant at settlement and keeps the other player',async()=>{
+  const l=lobby();await l.call(founder,'join');await l.call(guest,'join');
+  const {offer}=await l.call(founder,'start');
+  for(const user of [founder,guest])await l.call(user,'ready',{handId:offer.handId,accepted:true});
+  const receipt=await l.api.chips.read();
+  l.api.chips.read=async()=>({...receipt,revision:1,emptyAccounts:[founder.id],
+    publicGame:{...receipt.publicGame,phase:'result',turn:null,bid:{seat:0,points:15,suit:'H'},declarer:0,friend:null,friendKnown:true,
+      result:{won:false,points:14,target:15,declarer:0,friend:null}}});
+  await assert.rejects(l.call(founder,'poll'),{code:'NO_CHIPS'});
+  assert.equal((await l.call(guest,'poll')).isHost,true);
+  assert.equal(l.leaves.length,0); // already settled, never hand it to AI twice
+});
+
+test('idling during a live game hands just this seat to AI, even if another member detects it first',async()=>{
+  const l=lobby();await l.call(founder,'join',{activity:1});await l.call(guest,'join',{activity:1});
+  const {offer}=await l.call(founder,'start');
+  for(const u of [founder,guest])await l.call(u,'ready',{handId:offer.handId,accepted:true});
+  for(let n=0;n<5;n++){
+    l.elapse(30_000);await l.call(founder,'poll',{activity:1});await l.call(guest,'poll',{activity:10+n});
+  }
+  l.elapse(30_000);const reply=await l.call(guest,'poll',{activity:20});
+  assert.equal(reply.isHost,true);
+  assert.deepEqual(l.leaves.map(([h,id])=>[h,id]),[[offer.handId,founder.id]]);
+  await assert.rejects(l.call(founder,'poll'),{code:'TABLE_IDLE'});
+});
+
+test('server enforcement also covers older clients; a real hand action counts but automatic polls do not',async()=>{
+  const l=lobby();await l.call(founder,'join');await l.call(guest,'join');
+  const {offer}=await l.call(founder,'start');
+  for(const u of [founder,guest])await l.call(u,'ready',{handId:offer.handId,accepted:true});
+  const hand=await l.api.chips.read();let lastInput=null;
+  l.api.chips.read=async()=>({...hand,humanInput:{[guest.id]:lastInput}});
+  for(let n=0;n<5;n++){
+    l.elapse(30_000);await l.call(founder,'poll');await l.call(guest,'poll');
+  }
+  lastInput=178000;l.elapse(30_000);
+  assert.equal((await l.call(guest,'poll')).isHost,true);
+  await assert.rejects(l.call(founder,'poll'),{code:'TABLE_IDLE'});
+  assert.equal(l.leaves.length,1);
+});
+
 test('public lobby handles concurrent joins, seating, authority, transfers and stale room editions',async () => {
   const l = lobby();
   await assert.rejects(l.call(observer,'join'),{status:401});
@@ -369,19 +421,23 @@ test('public lobby rejects invalid user tokens before service-role access',async
   const response = await handler(new Request('https://test.invalid/functions/v1/public-lobby',{method:'POST',
     headers:{Authorization:'Bearer expired'},body:JSON.stringify({slot:1,op:'join'})}));
   assert.equal(response.status,401);
-  assert.deepEqual(urls,['https://test.invalid/auth/v1/user']);
+  assert.deepEqual(urls,['https://test.invalid/rest/v1/rpc/mighty_game_session']);
 });
 
 test('an unsettled hand is checked with the visitor token before automatic seating only',async () => {
   const l = lobby();
   const activeHand = crypto.randomUUID();
+  const sid=crypto.randomUUID();
   const personal = [];
   const handler = lobbyHandler({url:'https://test.invalid',publicKey:'publishable',serviceKey:'secret',
     send:async (url,init) => {
       const path = new URL(url).pathname;
-      if (path === '/auth/v1/user') return Response.json({id:founder.id,email_confirmed_at:'2026-11-29'});
+      if (path === '/rest/v1/rpc/mighty_game_session') return Response.json({id:founder.id,session_id:sid,email_confirmed_at:'2026-11-29'});
       if (path === '/rest/v1/rpc/mighty_lobby_read') return Response.json(await l.api.read());
-      if (path === '/rest/v1/rpc/mighty_lobby_commit') return Response.json(await l.api.commit(JSON.parse(init.body)));
+      if (path === '/rest/v1/rpc/mighty_lobby_session_commit') {
+        const args=JSON.parse(init.body);assert.equal(args.p_actor,founder.id);assert.equal(args.p_session,sid);
+        return Response.json(await l.api.commit(args));
+      }
       personal.push([path,init.headers.apikey,init.headers.Authorization]);
       if (path === '/rest/v1/rpc/chip_wallet') return Response.json({balance:100});
       if (path === '/rest/v1/rpc/chips_active_hand') return Response.json(activeHand);

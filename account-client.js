@@ -2,6 +2,8 @@ import {accountConfig} from './account-config.js';
 import {nicknameError,reservedNameMessage} from './nickname.js';
 
 const WALLET_TIMEOUT_MS = 8000;
+const replacedNotice='다른 기기에서 이 계정으로 로그인하여 이전 접속이 종료되었습니다.';
+const expiredNotice='로그인이 만료되었거나 다른 기기에서 로그인하여 접속이 종료되었습니다.';
 
 const errorMessages = {
   invalid_credentials:'이메일 또는 비밀번호를 확인해 주세요.',
@@ -74,9 +76,14 @@ async function loadAuth(url, publishableKey) {
   // signOut acts on whichever session is current when it runs, possibly another
   // tab's new login. Remove only this owner's cached credential, synchronously.
   auth.forgetWithdrawnUser=id=>forgetWithdrawnSession(storage,storageKey,id);
+  auth.forgetGameSession=sid=>forgetGameSession(storage,storageKey,sid);
+  auth.wasGameSessionReplaced=sid=>Boolean(sid&&storage.getItem(storageKey+'-replaced')===sid);
   auth.onStoredSignOut=cb=>globalThis.addEventListener?.('storage',event=>{
     if(event.key!==storageKey || event.newValue!==null || storage.getItem(storageKey)!==null)return;
-    try { const id=JSON.parse(event.oldValue)?.user?.id; if(id)cb(id); } catch {}
+    try {
+      const old=JSON.parse(event.oldValue),id=old?.user?.id,sid=gameSessionId(old?.access_token);
+      if(id)cb(id,sid,auth.wasGameSessionReplaced(sid));
+    } catch {}
   });
   return auth;
 }
@@ -86,9 +93,22 @@ export function forgetWithdrawnSession(storage,key,owner) {
   const saved=storage.getItem(key);
   if(saved && JSON.parse(saved)?.user?.id===owner)storage.removeItem(key);
 }
+export function forgetGameSession(storage,key,sid) {
+  const saved=JSON.parse(storage.getItem(key)||'null');
+  if(!sid || gameSessionId(saved?.access_token)!==sid)return;
+  try{storage.setItem(key+'-replaced',sid);}finally{storage.removeItem(key);}
+}
+
+// Used only to correlate replies and local storage. The server verifies the JWT.
+export function gameSessionId(token) {
+  try {return JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).session_id || null;}
+  catch {return null;}
+}
 
 export class AccountClient {
   #auth;
+  #replaced = new Set();
+  #sessionCheck;
   #listeners = new Set();
   #pendingWallet = null;
   #identityVersion = 0;
@@ -113,6 +133,7 @@ export class AccountClient {
     const link = takeAccountLink(location,history);
     this.identityReady = this.#restoreIdentity(makeAuth,link);
     this.ready = this.identityReady.then(async () => {
+      if(this.state.sessionId) await this.checkGameSession().catch(()=>{});
       if (this.state.user && !link) await this.refreshWallet();
       this.#set({ready:true});
       if (link && this.state.user) void this.refreshWallet();
@@ -137,15 +158,57 @@ export class AccountClient {
       }
       if (!this.state.configured) return;
       this.#auth = await makeAuth(this.url, this.publishableKey);
-      this.#auth.onStoredSignOut?.(id=>{if(this.state.user?.id===id)this.#session(null);});
+      this.#auth.onStoredSignOut?.((id,sid,replaced)=>{
+        if(this.state.user?.id===id && (!sid || sid===this.state.sessionId)){
+          if(sid&&replaced)this.#replaced.add(sid);
+          if(!sid){this.#session(null);return;}
+          setTimeout(async()=>{
+            try{
+              const {session:latest}=unwrap(await this.#auth.getSession());
+              if(!latest && this.state.sessionId===sid)this.#session(null,replaced?replacedNotice:null);
+            }catch{}
+          },0);
+        }
+      });
       const early = unwrap(await this.#auth.getSession());
       this.#session(early.session);
       this.#auth.onAuthStateChange((event, session) => {
         if (event === 'INITIAL_SESSION') return;
-        const changed = this.#session(session);
+        const receive=next=>{
+          if(this.#session(next) && this.state.user)setTimeout(async()=>{
+            if(this.state.sessionId)await this.checkGameSession().catch(()=>{});
+            await this.refreshWallet();
+          },0);
+        };
+        const incoming=gameSessionId(session?.access_token);
+        if(incoming && this.state.sessionId && incoming!==this.state.sessionId){
+          // A delayed cross-tab SIGNED_IN or TOKEN_REFRESHED can arrive after
+          // page restore. Only switch to a different ID if it is still stored.
+          setTimeout(async()=>{
+            try{
+              const {session:latest}=unwrap(await this.#auth.getSession());
+              if(gameSessionId(latest?.access_token)===incoming)receive(latest);
+            }catch{}
+          },0);
+          return;
+        }
+        if(event==='SIGNED_OUT' && !session && this.state.sessionId){
+          // Auth broadcasts a bare SIGNED_OUT with no session ID. An old event
+          // must not clear a newer login from another tab. Read after the SDK unlocks.
+          const sid=this.state.sessionId;
+          setTimeout(async()=>{
+            try{
+              const {session:latest}=unwrap(await this.#auth.getSession());
+              if(!latest && this.state.sessionId===sid){
+                this.#session(null,this.#auth.wasGameSessionReplaced?.(sid)?replacedNotice:expiredNotice);
+              }
+            }catch{}
+          },0);
+          return;
+        }
         // Auth callbacks run inside the SDK. Start new authenticated requests
         // after it releases its session lock.
-        if (changed && this.state.user) setTimeout(() => this.refreshWallet(), 0);
+        receive(session);
       });
       if (link?.error) throw new Error(errorMessages[link.error] || '인증 링크를 확인할 수 없습니다. 메일을 다시 요청해 주세요.');
       if (this.#pendingRecoveryHash) {
@@ -166,8 +229,10 @@ export class AccountClient {
       this.#set(link ? {linkError:error.message, recovering:false} : {error:error.message});
     }
   }
-  #session(session) {
+  #session(session,sessionNotice=null) {
     const raw = session?.user;
+    const sid=gameSessionId(session?.access_token);
+    if(sid && this.#replaced.has(sid))return false;
     if(raw && this.#withdrawn.has(raw.id)){
       try {this.#auth?.forgetWithdrawnUser(raw.id);} catch {}
       return false;
@@ -175,13 +240,16 @@ export class AccountClient {
     const user = raw?.email_confirmed_at && raw.email ? {
       id:raw.id, email:raw.email, nickname:(typeof raw.user_metadata?.nickname === 'string' && raw.user_metadata.nickname.trim().slice(0,16)) || '플레이어'
     } : null;
-    const changed = this.state.user?.id !== user?.id;
+    const changed = this.state.user?.id !== user?.id || (this.state.sessionId??null)!==sid;
     if (changed) {
+      if(this.state.sessionId && (!user || (sid&&this.state.user?.id===user.id&&this.state.sessionId!==sid))){
+        this.#replaced.add(this.state.sessionId);
+      }
       this.#identityVersion++;
       this.#recoveryUserId = null;
       clearTimeout(this.#recoveryTimer);
       this.#pendingWallet = null;
-      this.#set({user, balance:null, chipRank:null, recoveryDate:null, recovering:Boolean(this.#pendingRecoveryHash), error:''});
+      this.#set({user, sessionId:sid, sessionNotice, balance:null, chipRank:null, recoveryDate:null, recovering:Boolean(this.#pendingRecoveryHash), error:''});
     } else if (user && (this.state.user.email !== user.email || this.state.user.nickname !== user.nickname)) {
       this.#set({user});
     }
@@ -197,7 +265,46 @@ export class AccountClient {
     const auth = this.#auth;
     if (!auth) return null;
     const {session} = unwrap(await auth.getSession());
-    return session?.user?.email_confirmed_at && !this.#withdrawn.has(session.user.id) ? session.access_token : null;
+    const sid=gameSessionId(session?.access_token);
+    return session?.user?.email_confirmed_at && this.state.user?.id===session.user.id && sid===(this.state.sessionId??null)
+      && !this.#replaced.has(sid) && !this.#withdrawn.has(session.user.id) ? session.access_token : null;
+  }
+  async checkGameSession() {
+    const sid=this.state.sessionId;
+    if(!sid || !this.state.user)return;
+    if(this.#sessionCheck?.sid===sid)return this.#sessionCheck.promise;
+    const controller=new AbortController();let timer;
+    const expired=new Promise((_,reject)=>{
+      timer=setTimeout(()=>{controller.abort();reject(new Error('게임 로그인 확인 시간이 지났습니다.'));},8000);
+    });
+    const bounded=p=>Promise.race([p,expired]);
+    const promise=(async()=>{
+      const token=await bounded(this.accessToken());
+      if(gameSessionId(token)!==sid || this.state.sessionId!==sid)return;
+      const res=await bounded(this.#fetch(this.url+'/rest/v1/rpc/mighty_game_session',{method:'POST',cache:'no-store',
+        headers:{apikey:this.publishableKey,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+        body:'{}',signal:controller.signal}));
+      if(!res.ok)throw new Error('게임 로그인 상태를 확인하지 못했습니다.');
+      if((await bounded(res.json()))?.replaced){
+        this.#replaced.add(sid);
+        try{this.#auth.forgetGameSession?.(sid);}catch{/* In-memory revocation still applies. */}
+        if(this.state.sessionId===sid){
+          // A second tab may already have installed the new credentials before
+          // its SDK notification reaches us. Never emit a logout for that login.
+          let latest;
+          try{latest=unwrap(await bounded(this.#auth.getSession())).session;}catch{}
+          if(this.state.sessionId===sid){
+            const next=gameSessionId(latest?.access_token);
+            if(next&&next!==sid&&!this.#replaced.has(next)){
+              this.#session(latest);
+              setTimeout(()=>this.checkGameSession().then(()=>this.refreshWallet()).catch(()=>{}),0);
+            }else this.#session(null,replacedNotice);
+          }
+        }
+      }
+    })();
+    this.#sessionCheck={sid,promise};
+    try {return await promise;} finally {clearTimeout(timer);if(this.#sessionCheck?.promise===promise)this.#sessionCheck=null;}
   }
   async refreshWallet() {
     if (!this.#auth || !this.state.user) return this.state;
@@ -293,6 +400,7 @@ export class AccountClient {
     const auth = await this.#service();
     this.#session(unwrap(await auth.signInWithPassword({email:email.trim(),password})).session);
     if (!this.state.user) throw new Error(errorMessages.email_not_confirmed);
+    await this.checkGameSession();
     return this.refreshWallet();
   }
   async withdrawAccount(owner,password,confirmed) {
@@ -410,8 +518,9 @@ export class AccountClient {
   }
   async signOut() {
     const auth = await this.#service();
+    const version=this.#identityVersion;
     unwrap(await auth.signOut({scope:'local'}));
-    this.#session(null);
+    if(this.#identityVersion===version)this.#session(null);
   }
 }
 

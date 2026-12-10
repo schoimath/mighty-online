@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {DECK, DEFAULT_RULES, legalPlays, winningPlay} from '../engine.js';
 import {rngFor} from '../lab/game.js';
 import {analyzeSetting, canSweepRemaining} from '../table-claim.js';
+import {withSeenCards} from './setting-history.fixture.mjs';
 
 function position(hands, suit='H', rules={}, declarer=0) {
-  return {phase:'play', turn:declarer, declarer, hands, bid:{suit}, trick:[],
-    trickNo:11-hands[0].length, rules:{...DEFAULT_RULES,...rules}};
+  return withSeenCards({phase:'play', turn:declarer, declarer, hands, bid:{suit}, trick:[],
+    call:{kind:'none'},friend:null,friendKnown:true,trickNo:11-hands[0].length, rules:{...DEFAULT_RULES,...rules}});
 }
 
 // Independent, intentionally uncompressed AND/OR search over individual legal
@@ -61,7 +62,7 @@ test('a defender may immediately overtake even when it could have discarded a lo
   assert.equal(canSweepRemaining(g),false);
 });
 
-test('exact result agrees with a separate full engine-move search across small deals', () => {
+test('a public solo guarantee is sound against a separate complete engine-move search across small deals', () => {
   const rng=rngFor(20261126);
   let wins=0,losses=0;
   for(let i=0;i<360;i++) {
@@ -77,7 +78,10 @@ test('exact result agrees with a separate full engine-move search across small d
     if(i%7===0) state.trickNo=1;
     const original=structuredClone(state);
     const verdict=exhaustive(state);
-    assert.equal(canSweepRemaining(state),verdict,JSON.stringify(state));
+    // Keep the claimant on the solo side for this personal-trick oracle.
+    state.declarer=state.turn;
+    if (canSweepRemaining(state)) assert.ok(verdict,JSON.stringify(state));
+    state.declarer=original.declarer;
     assert.deepEqual(state,original);
     if(verdict) wins++; else losses++;
   }
@@ -95,7 +99,7 @@ test('ten winning trumps can be claimed with arbitrary off-suit discards', () =>
   assert.throws(()=>canSweepRemaining({...game,trick:[{seat:0,card:'H5'}]}));
 });
 
-test('high-card declarer hands agree with the exhaustive tree when followers can discard in several suits', () => {
+test('accepted high-card declarer hands survive the exhaustive tree with several possible legal discards', () => {
   const rng=rngFor(360122);
   for(let i=0;i<30;i++) {
     const cards=DECK.map(c=>({c,order:rng()})).sort((a,b)=>a.order-b.order).map(x=>x.c);
@@ -103,6 +107,6 @@ test('high-card declarer hands agree with the exhaustive tree when followers can
     const rest=cards.filter(c=>!own.includes(c));
     const hands=[own,...Array.from({length:4},(_,seat)=>rest.slice(seat*4,seat*4+4))];
     const g=position(hands,i%2?'H':'N',{allowLastJoker:i%4<2});
-    assert.equal(canSweepRemaining(g),exhaustive(g),JSON.stringify(g));
+    if (canSweepRemaining(g)) assert.ok(exhaustive(g),JSON.stringify(g));
   }
 });

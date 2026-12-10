@@ -143,7 +143,7 @@ function reviewBoard(step,record,calls) {
     const signedScore=score=> (score>0n?'+':'')+score.toLocaleString('ko-KR')+'점';
     let myScore=null;
     if(e.type==='result' && record.kind!=='official-public') {
-      const saved=record.settledScore;
+      const saved=record.personalScore??record.settledScore;
       if(Number.isSafeInteger(saved) || (typeof saved==='string' && /^-?\d+$/.test(saved))) myScore=BigInt(saved);
       else if(step.result && step.bid && [TABLE_SCORING_VERSION,LEGACY_TABLE_SCORING_VERSION].includes(record.scoringVersion)) {
         const calculated=settlements(step.result,step.bid.suit,record.scoringVersion)[step.seat];

@@ -1,8 +1,8 @@
-import {botObservation, legalPlays} from './engine.js';
+import {legalPlays} from './engine.js';
 import {DEFAULT_TABLE_RULES as DEFAULT_RULES,validateTableRules as validateRules} from './table-deal.js';
 import {applyAction, canDeclareSetting, concealNextDeal, createGame, getTableBotObservation, getView, getSpectatorView, resolveSetting} from './table-deal.js';
 import {jokerWasPlayed, withJokerStatus} from './table-joker.js';
-import {shouldDeclareSetting} from './bot-setting.js';
+import {settingPosition} from './table-claim.js';
 import {isCompletedPracticeReplay, recordPracticeTurn, startPracticeReplay} from './practice-replay.js';
 import {roundScoringVersion, settlements, TABLE_SCORING_VERSION} from './table-scoring.js';
 import {HUMAN_TURN_MS, MISDEAL_REVEAL_MS, normalizeGameSpeed, THINKING_TIME_MS} from './table-timing.js';
@@ -631,10 +631,7 @@ export class HostSession {
   settingCheckPosition() {
     if (this.chipHandId || !this.round || !canDeclareSetting(this.round, this.round.turn)) return null;
     if (this.#settingCheck?.revision === this.revision) return this.#settingCheck.pending;
-    const {phase, turn, declarer, trickNo, trick, hands, bid, rules} = this.round;
-    // Keep all hands on the authority. Only the current leader receives a proven offer.
-    const pending = !this.botTurn || shouldDeclareSetting(botObservation(this.round, turn))
-      ? structuredClone({phase, turn, declarer, trickNo, trick, hands, bid, rules}) : null;
+    const pending = settingPosition(this.round);
     this.#settingCheck = {revision:this.revision, pending, proof:null};
     return pending;
   }
@@ -643,7 +640,7 @@ export class HostSession {
     const check = this.#settingCheck;
     if (!position || check?.pending !== position || check.revision !== this.revision) return false;
     check.pending = null;
-    if (verdict?.success !== true || !Array.isArray(verdict.line) || verdict.line.length !== position.hands[position.turn].length) return false;
+    if (verdict?.success !== true || !Array.isArray(verdict.line) || verdict.line.length !== position.hand.length) return false;
     check.proof = verdict;
     return true;
   }
@@ -653,7 +650,7 @@ export class HostSession {
   }
 
   #declareSetting(seat) {
-    if (!this.#hasSettingProof(seat)) throw new Error('선을 잡고 남은 트릭을 혼자 모두 딸 수 있을 때만 세팅을 선언할 수 있습니다.');
+    if (!this.#hasSettingProof(seat)) throw new Error('선을 잡고 우리 팀이 남은 트릭을 모두 딸 수 있을 때만 세팅을 선언할 수 있습니다.');
     resolveSetting(this.round, seat, this.#settingCheck.proof);
     recordPracticeTurn(this.#practiceReplay, this.round, seat, {type:'claim'});
     this.#settingCheck = null;

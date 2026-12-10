@@ -8,8 +8,12 @@ const headers = {'content-type':'application/json; charset=utf-8', 'cache-contro
 const json = (value, status = 200) => new Response(JSON.stringify(value), {status, headers});
 const fail = (message, status, code) => Object.assign(new Error(message), {status, code});
 
-export function repository(url, publicKey, serviceKey, bearer, send, lobbyEffectId = null) {
+export function repository(url, publicKey, serviceKey, bearer, send, lobbyEffectId = null, login = null) {
   async function rpc(name, args, privateCall) {
+    if(privateCall && login){
+      args={p_actor:login.id,p_session:login.sid,p_operation:name,p_args:args};
+      name='mighty_session_hand_rpc';
+    }
     const apiKey = privateCall ? serviceKey : publicKey;
     const auth = privateCall ? (serviceKey.startsWith('sb_secret_') ? null : 'Bearer ' + serviceKey) : bearer;
     const response = await send(url + '/rest/v1/rpc/' + name, {method:'POST',
@@ -17,6 +21,7 @@ export function repository(url, publicKey, serviceKey, bearer, send, lobbyEffect
       body:JSON.stringify(args)});
     const value = await response.json();
     if (!response.ok) {
+      if(value?.details==='SESSION_REPLACED')throw fail('다른 기기에서 로그인하여 접속이 종료되었습니다.',401,'SESSION_REPLACED');
       // Only controlled database business exceptions are safe for a browser.
       if (value?.code === 'P0001') throw fail(value.message, 409, value.details || undefined);
       if (value?.code === '42501') throw fail('방장 권한을 확인해 주세요.', 403);
@@ -61,17 +66,20 @@ export function chipHandler({url, publicKey, serviceKey, send = fetch}) {
 
     try {
       const bearer = request.headers.get('authorization');
-      let id = null;
+      let id = null, login=null;
       const roomControl = ['room-takeover','room-pace','room-auto-play'].includes(payload?.op);
       if (!['watch','tick'].includes(payload?.op) && (!roomControl || bearer)) {
         if (!bearer || !/^Bearer [^\s]+$/i.test(bearer)) throw fail('로그인이 필요합니다.', 401);
-        const result = await send(url + '/auth/v1/user', {headers:{apikey:publicKey, Authorization:bearer}});
+        const result = await send(url + '/rest/v1/rpc/mighty_game_session', {method:'POST',body:'{}',headers:{'Content-Type':'application/json',apikey:publicKey, Authorization:bearer}});
         if (!result.ok) throw fail(result.status >= 500 ? '로그인 서버 연결을 확인해 주세요.' : '로그인을 다시 해 주세요.', result.status >= 500 ? 503 : 401);
         const user = await result.json();
+        if(user.replaced)throw fail('다른 기기에서 로그인하여 접속이 종료되었습니다.',401,'SESSION_REPLACED');
         if (!user.email || !user.email_confirmed_at) throw fail('이메일 인증을 완료해 주세요.', 403);
         id = user.id;
+        if(!user.session_id)throw fail('로그인 상태를 확인하지 못했습니다.',503);
+        login={id,sid:user.session_id};
       }
-      const db = repository(url, publicKey, serviceKey, bearer, send);
+      const db = repository(url, publicKey, serviceKey, bearer, send,null,login);
       return json(await operateHand(payload, id, db, Date.now(), playback));
     } catch (error) {
       if (error.status) return json({error:error.message, ...(error.code ? {code:error.code} : {})}, error.status);

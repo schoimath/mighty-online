@@ -4,7 +4,7 @@ const ensureId = id => {
   return id;
 };
 const ownerChanged = () => new Error('계정이 변경됐어요. 목록을 다시 열어 주세요.');
-const publicOps = new Set(['hall','public-replay']);
+const publicOps = new Set(['hall','hall-weekly','public-replay']);
 
 export function createReplayVault(client, {fetcher=globalThis.fetch}={}) {
   async function request(payload, owner) {
@@ -28,7 +28,7 @@ export function createReplayVault(client, {fetcher=globalThis.fetch}={}) {
       const reason=String(data?.code || '');
       if (res.status === 401) throw new Error('로그인이 만료됐어요. 다시 로그인해 주세요.');
       if (res.status === 403) throw new Error('이 계정으로는 해당 기록을 열 수 없어요.');
-      if (res.status === 404 && payload.op !== 'mine' && payload.op !== 'hall') throw new Error('이 대국의 복기 기록을 찾을 수 없어요.');
+      if (res.status === 404 && !['mine','hall','hall-weekly'].includes(payload.op)) throw new Error('이 대국의 복기 기록을 찾을 수 없어요.');
       if (res.status===409 || reason==='bookmark_limit') throw new Error('계정 보관함이 가득 찼어요. 기존 기록을 보관 해제한 뒤 다시 시도해 주세요.');
       throw new Error('기록 서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.');
     }
@@ -43,8 +43,8 @@ export function createReplayVault(client, {fetcher=globalThis.fetch}={}) {
     return r;
   }
   return {
-    hall:async()=>{
-      const data=await request({op:'hall'});
+    hall:async(period='all')=>{
+      const data=await request({op:period==='weekly'?'hall-weekly':'hall'});
       if(!Array.isArray(data.rows)) throw new Error('순위를 불러올 수 없어요.');
       return {rows:data.rows.slice(0,10)};
     },

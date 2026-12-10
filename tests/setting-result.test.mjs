@@ -5,17 +5,18 @@ import {applyAction, canDeclareSetting, createGame, getView, getSpectatorView, r
 import {settlements} from '../table-scoring.js';
 import {analyzeSetting} from '../table-claim.js';
 import {rngFor} from '../lab/game.js';
+import {withSeenCards} from './setting-history.fixture.mjs';
 
 function lateGame() {
   const game = createGame({random:rngFor(316)});
   const hands = [['SA','H9'], ['D10','C2'], ['CA','H3'], ['H2','D3'], ['C4','S5']];
-  const discarded = ['HA','C3','D2'];
+  const discarded = ['DK','C3','D2'];
   const taken = DECK.filter(c => pointsIn([c]) && !hands.flat().includes(c) && !discarded.includes(c));
   const captured = [taken.slice(0,10), taken.slice(10,11), taken.slice(11,14),
     taken.slice(14,15), taken.slice(15)];
-  return Object.assign(game, {phase:'play', declarer:0, turn:0, trickNo:9, hands, discarded, kitty:[],
+  return withSeenCards(Object.assign(game, {phase:'play', declarer:0, turn:0, trickNo:9, hands, discarded, kitty:[],
     bid:{seat:0, points:14, suit:'N'}, call:{kind:'card', card:'CA'}, friend:2, friendKnown:false,
-    scores:captured.map(pile => pile.length), captured});
+    scores:captured.map(pile => pile.length), captured}));
 }
 
 function firstFriendGame(opening) {
@@ -85,7 +86,7 @@ test('settle a proven claim with past wins, covered friend and buried points', (
 for (const [name, call, friend, known] of [
   ['unrevealed friend claims', {kind:'card',card:'H9'}, 0, false],
   ['opposition claims before another seat reveals the friend', {kind:'card',card:'D10'}, 1, false],
-  ['called card is buried', {kind:'card',card:'HA'}, null, false],
+  ['called card is buried', {kind:'card',card:'DK'}, null, false],
   ['called card belongs to declarer', {kind:'card',card:'CA'}, null, false],
   ['no friend', {kind:'none'}, null, true],
   ['already-revealed first-trick friend claims', {kind:'first'}, 0, true],

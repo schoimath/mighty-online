@@ -106,7 +106,7 @@ test('Edge returns only a projection, ignores spoofed account/seat, and fails cl
     headers:token?{authorization:token}:{},body:JSON.stringify(payload)});
   let expected,received;
   const handler=vaultHandler({url:'https://offline.invalid',publicKey:'test',serviceKey:'sb_secret_mock',send:async(url,options)=>{
-    if(url.endsWith('/auth/v1/user'))return Response.json({id:uid,email:'test@example.invalid',email_confirmed_at:'ok'});
+    if(url.endsWith('/rest/v1/rpc/mighty_game_session'))return Response.json({id:uid,email:'test@example.invalid',email_confirmed_at:'ok'});
     received=JSON.parse(options.body);
     assert.equal(options.headers.apikey,'sb_secret_mock');return Response.json(expected);
   }});

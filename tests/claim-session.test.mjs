@@ -76,7 +76,8 @@ test('a losing or interrupted check leaves legal moves, time and score intact; s
   const other = openAsGuest();
   const stale = other.settingCheckPosition();
   other.act(1, other.revision, {type:'play', ...other.view(1).game.choices.plays[0]});
-  assert.equal(other.finishSettingCheck(stale, {success:true, line:stale.hands[1].map(card=>({card}))}), false);
+  assert.equal('hands' in stale,false);
+  assert.equal(other.finishSettingCheck(stale, {success:true, line:stale.hand.map(card=>({card}))}), false);
   assert.equal(other.view(1).game.choices.canDeclareSetting, false);
   assert.equal(other.view(1).scoreboard.rounds, 0);
 });

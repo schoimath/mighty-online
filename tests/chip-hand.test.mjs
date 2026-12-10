@@ -481,13 +481,14 @@ test('a chip hand commits burial and friend once and only publishes the finished
   assert.equal(t.charges(),0);
 });
 
+import {withSeenCards} from './setting-history.fixture.mjs';
 test('only the declarer receives verified eligibility; a stale or unproven chip claim cannot move or settle the hand', async () => {
   for (const guaranteed of [true,false]) {
     const hands = [['HA','C3'],['JK','C2'],['D4','D2'],['S8','S4'],[guaranteed ? 'D6' : 'SA','D5']];
     const captured = [DECK.filter(c=>pointsIn([c]) && !hands.flat().includes(c)),[],[],[],[]];
     const round = Object.assign(createGame(),{phase:'play',turn:0,declarer:0,trickNo:9,hands,discarded:[],kitty:[],
       bid:{suit:'H',points:14,seat:0},call:{kind:'none'},captured,scores:captured.map(cards=>cards.length)});
-    const t = table(round);
+    const t = table(withSeenCards(round));
     for (const id of [host,guest]) await t.call(id,'ready',game);
     const view = await t.call(host,'start',game);
     assert.equal(view.game.choices.canDeclareSetting,guaranteed);
@@ -578,6 +579,7 @@ test('server plays abandoned hands to completion and only its terminal deltas ar
   assert.equal(left.turnDeadline,resumed.turnDeadline);
   assert.equal(left.myDelta,undefined);
   assert.equal(left.mySettlementSeat,undefined);
+  assert.equal(left.chipDeltas,undefined);
   assert.deepEqual(left.game.hand,[]);
   await assert.rejects(t.call(host,'act',{revision:left.revision,action:{type:'pass'}}),{status:403});
   for (let i=0; i<100 && !t.row().settled; i++) {
@@ -599,6 +601,18 @@ test('server plays abandoned hands to completion and only its terminal deltas ar
   const watching = await t.call(host,'watch');
   assert.equal(watching.myDelta,undefined);
   assert.equal(watching.mySettlementSeat,undefined);
+  assert.deepEqual(watching.chipDeltas,result.deltas); // Pre-cap receipt.
+  assert.equal(watching.myChipDelta,undefined);
+  // A signed seat that handed control to AI still gets its own paid receipt.
+  const capped=structuredClone(actual);
+  capped.state.chipDeltas=[0,1,-1,0,0];
+  const projected=id=>operateHand({handId,op:id?'view':'watch'},id,{read:async()=>capped},at);
+  const ownerReceipt=await projected(host),guestReceipt=await projected(guest);
+  assert.equal(ownerReceipt.myChipDelta,0);
+  assert.equal(ownerReceipt.myDelta,result.deltas[0]);
+  assert.equal(guestReceipt.myChipDelta,1);
+  assert.deepEqual((await projected(null)).chipDeltas,[0,1,-1,0,0]);
+  assert.equal((await projected(null)).myChipDelta,undefined);
   assert.deepEqual(actual.seats,game.seats);
   assert.equal(result.deltas.reduce((a,b)=>a+b,0),0);
   await t.call(null,'tick');
@@ -1122,7 +1136,7 @@ test('HTTP handler authenticates against Auth and keeps its privileged credentia
   const handler=chipHandler({url:'https://example.invalid',publicKey:'public',serviceKey:'private',
     send:async (url, options) => {
       seen.push({url,...options});
-      if(url.endsWith('/auth/v1/user')) return Response.json({id:guest,email:'a@example.invalid',email_confirmed_at:confirmed?'now':null});
+      if(url.endsWith('/rest/v1/rpc/mighty_game_session')) return Response.json({id:guest,session_id:host,email:'a@example.invalid',email_confirmed_at:confirmed?'now':null});
       return Response.json(null);
     }});
   const post=(body, token) => handler(new Request('https://edge.invalid', {method:'POST',
@@ -1133,6 +1147,9 @@ test('HTTP handler authenticates against Auth and keeps its privileged credentia
   assert.deepEqual(await (await post({op:'active',userId:host},'user')).json(),{handId:null});
   assert.equal(seen.at(-1).headers.Authorization,'Bearer user');
   assert.equal(seen.at(-1).headers.apikey,'public');
+  assert.equal((await post({op:'view',handId},'user')).status,404);
+  assert.ok(seen.at(-1).url.endsWith('/mighty_session_hand_rpc'));
+  assert.deepEqual(JSON.parse(seen.at(-1).body),{p_actor:guest,p_session:host,p_operation:'chips_read_hand',p_args:{p_hand:handId}});
   assert.equal((await post({op:'watch',handId})).status,404);
   assert.equal(seen.at(-1).headers.apikey,'private');
 });

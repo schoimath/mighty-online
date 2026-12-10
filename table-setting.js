@@ -50,6 +50,29 @@ export function resolveSetting(state, seat, verdict) {
     hand.splice(hand.indexOf(legal.card), 1);
     line.push(legal);
   }
+  if (verdict.teamSweep) {
+    // Settlement only, AFTER certification: use the real deal to assign the
+    // remaining honors to legal winners. Do not publish hypothetical replies
+    // or append them to recorded history. Older personal sweeps are unchanged.
+    const simulated = {...state,hands:state.hands.map(h=>[...h]),scores:[...state.scores],
+      captured:state.captured.map(p=>[...p]),trick:[],playedTricks:[]};
+    const remainingPoints=pointsIn(state.hands.flat());
+    while (simulated.phase==='play') {
+      const who=simulated.turn, choices=legalPlays(simulated,simulated.hands[who]);
+      const planned=line[simulated.trickNo-state.trickNo];
+      const move=who===seat ? choices.find(p=>p.card===planned.card &&
+        (simulated.trick.length || (p.suit===planned.suit && p.jokerCall===planned.jokerCall))) : choices[0];
+      if (!move) throw new Error('세팅 순서를 진행할 수 없습니다.');
+      applyEngineAction(simulated,who,{type:'play',...move});
+    }
+    const attack = s => s===state.declarer || s===simulated.friend;
+    if (simulated.playedTricks.some(t=>attack(t.winner)!==attack(seat))) throw new Error('세팅 결과를 확인할 수 없습니다.');
+    Object.assign(state,{scores:simulated.scores,captured:simulated.captured,hands:simulated.hands,
+      phase:'result',turn:null,friendKnown:true,friend:simulated.friend,result:{...simulated.result,
+        ...(state.rules?.doubleMisdeal && state.misdealCount>0 ? {misdealDoubles:state.misdealCount} : {}),
+        setting:{success:true,teamSweep:true,claimant:seat,remainingTricks:line.length,remainingPoints,line}}});
+    return state;
+  }
   finishSetting(state, seat, true);
   state.result.setting.line = line;
   return state;

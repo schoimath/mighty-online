@@ -844,7 +844,7 @@ function roundSettlement(view, options, sweep) {
   const handDeltas = options.handDeltas, hasServerScores = hasHandDeltas(handDeltas);
   const version = displayedScoringVersion(view, board, options.resumed || hasServerScores);
   const contractReward = hasContractReward(version);
-  let net = outcome.role ? chipDelta : null;
+  let net = outcome.role ? options.scoreDelta : null;
   if (outcome.role && net == null) {
     if (hasServerScores) net = handDeltas[seat];
     else if (contractReward) net = settlements(result, view.bid.suit, version)[seat];
@@ -864,10 +864,19 @@ export function resultCenterMarkup(view, options = {}, sweep = null) {
   return `<div class="g-center-settlement" data-won="${outcome.won}" aria-label="내 정산 · ${outcome.won ? '승리' : '패배'} ${score}"><strong>${outcome.won ? '승리' : '패배'} <b>${score}</b></strong>${tags.length ? '<small>'+tags.join(' · ')+'</small>' : ''}</div>`;
 }
 
+export function personalSettlementMarkup(net, chipDelta, role) {
+  const amount = chipDelta ?? net;
+  if (!Number.isSafeInteger(amount)) return "";
+  return `<div class="g-result-score g-my-settlement" data-sign="${Math.sign(amount)}">
+    <span>${chipDelta == null ? "내 정산" : "내 칩 증감"}${role ? ` <small>(${escapeHtml(role)})</small>` : ""}</span><strong>${signedScore(amount)}</strong><span>${chipDelta == null ? "점" : "칩"}</span></div>`;
+}
+
 function resultControls(view, ui) {
   const result = view.result;
   const setting = result.setting;
-  const recipient = setting?.success ? escapeHtml(nameAtSeat(ui, setting.claimant ?? result.declarer)) : "야당";
+  const recipient = setting?.teamSweep
+    ? ((setting.claimant===result.declarer || setting.claimant===result.friend) ? "여당" : "야당")
+    : setting?.success ? escapeHtml(nameAtSeat(ui, setting.claimant ?? result.declarer)) : "야당";
   const claimResult = setting ? `<div class="g-claim-outcome" data-success="${Boolean(setting.success)}">
     <strong>세팅 ${setting.success ? "성공" : "실패"}</strong>
     <p>남은 ${escapeHtml(setting.remainingTricks)}개 트릭에 ${setting.remainingPoints
@@ -887,8 +896,7 @@ function resultControls(view, ui) {
     breakdown = `<div class="g-settlement-formula"><span>여당 기준점수</span><div class="g-equation">${equation}</div></div>`;
   }
   const role = outcome.role === '주공' ? (result.friend == null ? '주공 ×4' : '주공 ×2') : outcome.role;
-  const payout = Number.isSafeInteger(net) ? `<div class="g-result-score g-my-settlement" data-sign="${Math.sign(net)}">
-    <span>${chipDelta == null ? "내 정산" : "내 칩 증감"}${role ? ` <small>(${role})</small>` : ""}</span><strong>${signedScore(net)}</strong><span>${chipDelta == null ? "점" : "칩"}</span></div>` : "";
+  const payout = outcome.role ? personalSettlementMarkup(net,chipDelta,role) : "";
   let next = "";
   if (ui.options.departing) next = '<p role="status">나가기 예약에 따라 잠시 후 로비로 돌아갑니다.</p>';
   else if (!ui.options.resumed) {
@@ -988,7 +996,7 @@ function mountTable(root) {
         <div class="g-records-body"></div></div></dialog>
     <dialog class="modal g-claim-dialog" aria-labelledby="g-claim-title" aria-describedby="g-claim-description">
       <div class="modal-inner"><h2 id="g-claim-title">세팅을 선언할까요?</h2>
-        <p id="g-claim-description">내가 남은 <b class="g-claim-count"></b>개 트릭을 혼자 모두 딸 수 있어요. 선언하면 남은 트릭의 점수는 내가 가져가고, 내 카드 순서를 모두에게 보여준 뒤 판을 끝냅니다. 묻은 패의 점수는 주공에게 돌아가요.</p>
+        <p id="g-claim-description">내가 정해진 순서로 내면 우리 팀이 남은 <b class="g-claim-count"></b>개 트릭을 모두 딸 수 있어요. 선언하면 내 카드 순서를 모두에게 보여주고 판을 정산합니다. 묻은 패의 점수는 주공에게 돌아가요.</p>
         <div class="room-actions"><button type="button" class="plain-button" data-do="cancel-claim" autofocus>취소</button><button type="button" class="primary-button" data-do="confirm-claim">세팅 선언하기</button></div>
       </div></dialog></div>`;
   soundControl(root.querySelector('[data-do="sound"]'));
@@ -1588,7 +1596,7 @@ export function rulesContent(rules = DEFAULT_RULES, scoringVersion = TABLE_SCORI
     <p>${redealRule} 다시 나눈 패는 경기 판수에 세지 않습니다. 한 판을 정산하면 다음 판은 1배로 시작합니다.</p>
     <h3>프렌드</h3><p>주공이 부른 카드를 가진 사람이 프렌드입니다. 기본 선택은 마이티, 조커, 가장 높은 기루다 순서이며 주공이 들고 있거나 묻은 카드는 건너뜁니다. 예를 들어 마이티·조커·기루다 A가 주공에게 있으면 기루다 K가 기본입니다. 해당하는 카드가 없으면 노프렌드입니다. 부른 카드가 나오면 모두에게 정체가 공개됩니다.${firstFriend} 노프렌드를 선택하거나 주공이 가진 카드나 묻은 카드를 부르면 혼자 플레이합니다.</p>
     <h3>카드 내기</h3><p>주공부터 한 장씩 냅니다. 선이 낸 무늬가 손에 있으면 따라야 합니다. 마이티와 조커는 무늬에 관계없이 낼 수 있습니다. 첫 트릭에서는 다른 무늬를 낼 수 있으면 기루다로 시작할 수 없습니다. 트릭을 이긴 사람이 다음 선입니다.</p>
-    <h3>세팅</h3><p>주공·프렌드·야당 누구든 1~9트릭에서 선을 잡으면 세팅할 수 있습니다. 다른 네 사람이 어떻게 내도 남은 트릭을 혼자 모두 딸 수 있다고 확인되면 내 손패 옆에만 세팅 선언 버튼이 나타납니다. 선언하면 남은 트릭의 점수는 선언자에게, 묻은 점수는 주공에게 돌아갑니다. 선언자의 카드 순서를 보드 중앙에 공개하고 판을 끝냅니다. 마지막 트릭은 직접 플레이합니다.</p>
+    <h3>세팅</h3><p>주공·프렌드·야당 누구든 1~9트릭에서 선을 잡으면 세팅할 수 있습니다. 내게 보인 정보만으로, 남은 패가 어떻게 나뉘어 있고 다른 네 사람이 어떻게 내더라도 우리 팀이 모든 트릭을 따는 카드 순서가 확인되면 버튼이 나타납니다. 선언하면 그 순서를 보드 중앙에 공개하고 판을 정산합니다. 묻은 점수는 주공에게 돌아갑니다. 마지막 트릭은 직접 플레이합니다.</p>
     <h3>마이티와 조커</h3><p>가장 센 카드는 스페이드 A입니다. 스페이드가 기루다일 때는 다이아몬드 A가 마이티입니다. 그다음은 조커, 기루다, 선의 무늬 순입니다. 같은 무늬 안에서는 A가 가장 높고 2가 가장 낮습니다.</p>
     <p>${jokerTiming}</p>
     <p>${jokerCallFrom} 선이 클로버 3으로 조커콜을 선언할 수 있습니다. 조커를 가진 사람은 조커 또는 마이티를 내야 하며, 조커는 그 트릭에서 가장 약합니다. 클로버가 기루다일 때의 조커콜 카드는 스페이드 3입니다. 조커가 한 번 나오면 손패의 조커콜 표식이 사라지고 그 카드는 일반 3으로 냅니다.</p>

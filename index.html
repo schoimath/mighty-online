@@ -8,65 +8,66 @@
   <meta name="description" content="친구와 방 코드를 나누고 즐기는 5인 마이티 카드 게임. AI와 함께 연습할 수도 있어요.">
   <title>Mighty Club · 마이티 온라인</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'%3E%3Crect width='60' height='60' rx='12' fill='%23174639'/%3E%3Ctext x='30' y='48' text-anchor='middle' font-size='50' fill='%23f8f3de'%3E♠%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./style.css?v=1.2.20261210171507">
-  <link rel="stylesheet" href="./game.css?v=1.2.20261210171507">
-  <link rel="stylesheet" href="./score.css?v=1.2.20261210171507">
-  <link rel="stylesheet" href="./auction.css?v=1.2.20261210171507">
-  <link rel="stylesheet" href="./chat.css?v=1.2.20261210171507">
-  <link rel="stylesheet" href="./public-room.css?v=1.2.20261210171507">
-  <link rel="stylesheet" href="./account.css?v=1.2.20261210171507">
-  <link rel="stylesheet" href="./mobile-table.css?v=1.2.20261210171507">
-  <link rel="stylesheet" href="./local-replay-library.css?v=1.2.20261210171507">
+  <link rel="stylesheet" href="./style.css?v=1.2.20261210173726">
+  <link rel="stylesheet" href="./game.css?v=1.2.20261210173726">
+  <link rel="stylesheet" href="./score.css?v=1.2.20261210173726">
+  <link rel="stylesheet" href="./auction.css?v=1.2.20261210173726">
+  <link rel="stylesheet" href="./chat.css?v=1.2.20261210173726">
+  <link rel="stylesheet" href="./public-room.css?v=1.2.20261210173726">
+  <link rel="stylesheet" href="./account.css?v=1.2.20261210173726">
+  <link rel="stylesheet" href="./mobile-table.css?v=1.2.20261210173726">
+  <link rel="stylesheet" href="./local-replay-library.css?v=1.2.20261210173726">
   <script type="importmap">
     {
       "imports": {
-        "./table-timing.js": "./table-timing.js?v=1.2.20261210171507",
-        "./table-series.js": "./table-series.js?v=1.2.20261210171507",
-        "./table-scoring.js": "./table-scoring.js?v=1.2.20261210171507",
-        "./table-playback.js": "./table-playback.js?v=1.2.20261210171507",
-        "./next-round.js": "./next-round.js?v=1.2.20261210171507",
-        "./account-config.js": "./account-config.js?v=1.2.20261210171507",
-        "./account-client.js": "./account-client.js?v=1.2.20261210171507",
-        "./account-ui.js": "./account-ui.js?v=1.2.20261210171507",
-        "./chip-leaderboard.js": "./chip-leaderboard.js?v=1.2.20261210171507",
-        "./chip-play.js": "./chip-play.js?v=1.2.20261210171507",
-        "./public-lobby-client.js": "./public-lobby-client.js?v=1.2.20261210171507",
-        "./chat.js": "./chat.js?v=1.2.20261210171507",
-        "./chat-device.js": "./chat-device.js?v=1.2.20261210171507",
-        "./room-chat-relay.js": "./room-chat-relay.js?v=1.2.20261210171507",
-        "./room-chat-store.js": "./room-chat-store.js?v=1.2.20261210171507",
-        "./host-transfer.js": "./host-transfer.js?v=1.2.20261210171507",
-        "./network.js": "./network.js?v=1.2.20261210171507",
-        "./public-directory.js": "./public-directory.js?v=1.2.20261210171507",
-        "./directory-events.js": "./directory-events.js?v=1.2.20261210171507",
-        "./public-room-ui.js": "./public-room-ui.js?v=1.2.20261210171507",
-        "./lab/model-catalog.js": "./lab/model-catalog.js?v=1.2.20261210171507",
-        "./lab/table-agents.js": "./lab/table-agents.js?v=1.2.20261210171507",
-        "./model-picker.js": "./model-picker.js?v=1.2.20261210171507",
-        "./room-preferences.js": "./room-preferences.js?v=1.2.20261210171507",
-        "./game-ui.js": "./game-ui.js?v=1.2.20261210171507",
-        "./table-card-face.js": "./table-card-face.js?v=1.2.20261210171507",
-        "./sound.js": "./sound.js?v=1.2.20261210171507",
-        "./mighty-fanfare.js": "./mighty-fanfare.js?v=1.2.20261210171507",
-        "./friend-default.js": "./friend-default.js?v=1.2.20261210171507",
-        "./practice-replay.js": "./practice-replay.js?v=1.2.20261210171507",
-        "./practice-review-ui.js": "./practice-review-ui.js?v=1.2.20261210171507",
-        "./personal-replay.js": "./personal-replay.js?v=1.2.20261210171507",
-        "./personal-replay-recorder.js": "./personal-replay-recorder.js?v=1.2.20261210171507",
-        "./local-replay-library.js": "./local-replay-library.js?v=1.2.20261210171507",
-        "./replay-vault-client.js": "./replay-vault-client.js?v=1.2.20261210171507",
-        "./replay-vault-ui.js": "./replay-vault-ui.js?v=1.2.20261210171507",
-        "./release.js": "./release.js?v=1.2.20261210171507",
-        "./session.js": "./session.js?v=1.2.20261210171507",
-        "./bot-setting.js": "./bot-setting.js?v=1.2.20261210171507",
-        "./table-claim.js": "./table-claim.js?v=1.2.20261210171507",
-        "./table-setting.js": "./table-setting.js?v=1.2.20261210171507",
-        "./table-deal.js": "./table-deal.js?v=1.2.20261210171507",
-        "./score-ui.js": "./score-ui.js?v=1.2.20261210171507"
+        "./table-timing.js": "./table-timing.js?v=1.2.20261210173726",
+        "./table-series.js": "./table-series.js?v=1.2.20261210173726",
+        "./table-scoring.js": "./table-scoring.js?v=1.2.20261210173726",
+        "./table-playback.js": "./table-playback.js?v=1.2.20261210173726",
+        "./table-presence.js": "./table-presence.js?v=1.2.20261210173726",
+        "./next-round.js": "./next-round.js?v=1.2.20261210173726",
+        "./account-config.js": "./account-config.js?v=1.2.20261210173726",
+        "./account-client.js": "./account-client.js?v=1.2.20261210173726",
+        "./account-ui.js": "./account-ui.js?v=1.2.20261210173726",
+        "./chip-leaderboard.js": "./chip-leaderboard.js?v=1.2.20261210173726",
+        "./chip-play.js": "./chip-play.js?v=1.2.20261210173726",
+        "./public-lobby-client.js": "./public-lobby-client.js?v=1.2.20261210173726",
+        "./chat.js": "./chat.js?v=1.2.20261210173726",
+        "./chat-device.js": "./chat-device.js?v=1.2.20261210173726",
+        "./room-chat-relay.js": "./room-chat-relay.js?v=1.2.20261210173726",
+        "./room-chat-store.js": "./room-chat-store.js?v=1.2.20261210173726",
+        "./host-transfer.js": "./host-transfer.js?v=1.2.20261210173726",
+        "./network.js": "./network.js?v=1.2.20261210173726",
+        "./public-directory.js": "./public-directory.js?v=1.2.20261210173726",
+        "./directory-events.js": "./directory-events.js?v=1.2.20261210173726",
+        "./public-room-ui.js": "./public-room-ui.js?v=1.2.20261210173726",
+        "./lab/model-catalog.js": "./lab/model-catalog.js?v=1.2.20261210173726",
+        "./lab/table-agents.js": "./lab/table-agents.js?v=1.2.20261210173726",
+        "./model-picker.js": "./model-picker.js?v=1.2.20261210173726",
+        "./room-preferences.js": "./room-preferences.js?v=1.2.20261210173726",
+        "./game-ui.js": "./game-ui.js?v=1.2.20261210173726",
+        "./table-card-face.js": "./table-card-face.js?v=1.2.20261210173726",
+        "./sound.js": "./sound.js?v=1.2.20261210173726",
+        "./mighty-fanfare.js": "./mighty-fanfare.js?v=1.2.20261210173726",
+        "./friend-default.js": "./friend-default.js?v=1.2.20261210173726",
+        "./practice-replay.js": "./practice-replay.js?v=1.2.20261210173726",
+        "./practice-review-ui.js": "./practice-review-ui.js?v=1.2.20261210173726",
+        "./personal-replay.js": "./personal-replay.js?v=1.2.20261210173726",
+        "./personal-replay-recorder.js": "./personal-replay-recorder.js?v=1.2.20261210173726",
+        "./local-replay-library.js": "./local-replay-library.js?v=1.2.20261210173726",
+        "./replay-vault-client.js": "./replay-vault-client.js?v=1.2.20261210173726",
+        "./replay-vault-ui.js": "./replay-vault-ui.js?v=1.2.20261210173726",
+        "./release.js": "./release.js?v=1.2.20261210173726",
+        "./session.js": "./session.js?v=1.2.20261210173726",
+        "./bot-setting.js": "./bot-setting.js?v=1.2.20261210173726",
+        "./table-claim.js": "./table-claim.js?v=1.2.20261210173726",
+        "./table-setting.js": "./table-setting.js?v=1.2.20261210173726",
+        "./table-deal.js": "./table-deal.js?v=1.2.20261210173726",
+        "./score-ui.js": "./score-ui.js?v=1.2.20261210173726"
       }
     }
   </script>
-  <script type="module" src="./app.js?v=1.2.20261210171507"></script>
+  <script type="module" src="./app.js?v=1.2.20261210173726"></script>
 </head>
 <body>
   <header class="site-header" id="site-header">

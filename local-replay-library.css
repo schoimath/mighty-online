@@ -47,7 +47,7 @@
 .vault-row .replay-library-confirm { grid-column:1/-1; }
 @media(max-width:560px) {
   .vault-row,.replay-library-entries .replay-library-row.vault-row { grid-template-columns:minmax(0,1fr); gap:.35rem; }
-  .replay-vault .vault-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100%; gap:.25rem; }
+  .replay-vault .vault-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; gap:.25rem; }
   .replay-vault .vault-tab { padding:.55rem .15rem; font-size:.86rem; white-space:normal; }
 }
 .modal.replay-library {

@@ -33,6 +33,14 @@ test('bookmark only sends a hand ID; public replay fetch never obtains user cred
   assert.equal(sent[1].headers.Authorization,undefined);
   assert.deepEqual(JSON.parse(sent[1].body),{op:'public-replay',entryId:hand});
 });
+test('weekly best uses a separate public request for guests',async()=>{
+  const guest=client();guest.state.user=null;guest.accessToken=()=>assert.fail('public listing requested a token');
+  const v=createReplayVault(guest,{fetcher:async(_url,opt)=>{
+    assert.deepEqual(JSON.parse(opt.body),{op:'hall-weekly'});assert.equal(opt.headers.Authorization,undefined);
+    return ok({rows:[{score:'144',settledScore:'1'}]});
+  }});
+  assert.deepEqual((await v.hall('weekly')).rows,[{score:'144',settledScore:'1'}]);
+});
 test('a private replay cannot be opened in a public dialog; an unrelated hand is refused in private',async()=>{
   const a=client(),v=createReplayVault(a,{fetcher:async()=>ok({record:{kind:'official-personal',format:1,
     handId:own,status:'complete',steps:[{event:{type:'result'}}]}})});
@@ -112,6 +120,7 @@ test('the result scene uses the real personal settlement and never puts it on a 
     bid:{points:16,suit:'N',seat:0},turn:null,table:[],counts:[0,0,0,0,0],hands:[[],null,null,null,null],
     result:{declarer:0,friend:null,won:true,points:20,target:16},captured:[null,[],[],[],[]]};
   assert.match(practiceReviewMarkup(step,r,false),/승리 <b>\+320점/);
+  assert.match(practiceReviewMarkup(step,{...r,personalScore:'144',settledScore:'1'},false),/승리 <b>\+144점/);
   assert.doesNotMatch(practiceReviewMarkup(step,{...r,kind:'official-public'},false),/내 정산|\+320점/);
   assert.doesNotMatch(practiceReviewMarkup(step,{...r,settledScore:undefined},false),/내 정산/);
   assert.match(practiceReviewMarkup(step,{...r,settledScore:undefined,scoringVersion:'contract-reward-13-v3'},false),/승리 <b>\+160점/);

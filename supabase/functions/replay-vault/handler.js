@@ -20,15 +20,16 @@ export function vaultHandler({url,publicKey,serviceKey,send=fetch}) {
       payload=JSON.parse(text);
     }catch{return fail('invalid');}
     const {op,handId,entryId,offset=0}=payload??{};
-    if(!['hall','mine','save','remove','replay','public-replay'].includes(op)||
+    const hall=op==='hall'||op==='hall-weekly';
+    if(!['hall','hall-weekly','mine','save','remove','replay','public-replay'].includes(op)||
       (['save','remove','replay'].includes(op)&&!uuid(handId))||(op==='public-replay'&&!uuid(entryId))||
       !Number.isInteger(offset)||offset<0||offset>2147483647)return fail('invalid');
     try {
       let id=null;
-      if(!['hall','public-replay'].includes(op)) {
+      if(!hall&&op!=='public-replay') {
         const bearer=req.headers.get('authorization');
         if(!/^Bearer [^\s]+$/i.test(bearer??''))return fail('login_required');
-        const res=await send(url+'/auth/v1/user',{headers:{apikey:publicKey,authorization:bearer}});
+        const res=await send(url+'/rest/v1/rpc/mighty_game_session',{method:'POST',body:'{}',headers:{'Content-Type':'application/json',apikey:publicKey,authorization:bearer}});
         if(!res.ok)return fail(res.status>=500?'server':'login_required');
         const user=await res.json();
         if(!uuid(user.id)||!user.email||!user.email_confirmed_at)return fail('login_required');
@@ -37,7 +38,7 @@ export function vaultHandler({url,publicKey,serviceKey,send=fetch}) {
       const res=await send(url+'/rest/v1/rpc/mighty_replay_vault',{method:'POST',
         headers:{apikey:serviceKey,'content-type':'application/json',...(serviceKey.startsWith('sb_secret_')?{}:{authorization:'Bearer '+serviceKey})},
         body:JSON.stringify({p_op:op,p_user:id,p_hand:['save','remove','replay'].includes(op)?handId:null,
-          p_entry:op==='public-replay'?entryId:null,p_offset:op==='hall'?offset:0})});
+          p_entry:op==='public-replay'?entryId:null,p_offset:hall?offset:0})});
       if(!res.ok)return fail('server');
       const result=await res.json();
       if(result?.failure)return fail(Object.hasOwn(errors,result.failure)?result.failure:'server');
@@ -45,7 +46,7 @@ export function vaultHandler({url,publicKey,serviceKey,send=fetch}) {
         try {return json({record:replayProjection(result,{publicOnly:op==='public-replay',entryId})});}
         catch{return fail('unavailable');}
       }
-      if(op==='hall'&&Array.isArray(result?.rows))return json({rows:result.rows,more:result.more===true});
+      if(hall&&Array.isArray(result?.rows))return json({rows:result.rows,more:result.more===true});
       if(op==='mine'&&Array.isArray(result?.top)&&Array.isArray(result?.bookmarks))return json({top:result.top,bookmarks:result.bookmarks,bookmarkLimit:result.bookmarkLimit});
       if((op==='save'||op==='remove')&&result?.ok===true)return json({ok:true});
       return fail('server');

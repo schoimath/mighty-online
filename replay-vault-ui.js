@@ -1,4 +1,5 @@
-const labels={hall:'전체 순위',top:'내 최고 5판',bookmarks:'계정 보관함'};
+const labels={hall:'All Time Best',weekly:'Weekly Best',top:'내 최고 5판',bookmarks:'계정 보관함'};
+const publicTab=tab=>tab==='hall'||tab==='weekly';
 const suits={S:'♠',H:'♥',D:'♦',C:'♣',N:'NT'},roles={declarer:'주공',friend:'프렌드',defender:'야당'};
 const date=new Intl.DateTimeFormat('ko-KR',{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 function integer(n) {
@@ -50,6 +51,7 @@ export function openReplayVault({vault,getOwner,onReview,onLogin,start='hall'}) 
     e?.name==='TypeError'?'기록 서버 연결을 확인해 주세요.':e?.message || '기록을 불러오지 못했어요.';
   for(const [id,label] of Object.entries(labels)){
     controls[id]=btn('vault-tab',label,()=>{if(tab!==id){tab=id;load();}});
+    if(id==='weekly')controls[id].title='이번 주 상위 10판 · 한국시간 월요일 0시 시작';
     nav.append(controls[id]);
   }
   function drawRows(rows,t){
@@ -57,13 +59,13 @@ export function openReplayVault({vault,getOwner,onReview,onLogin,start='hall'}) 
     rows.forEach((r,i)=>{
       const row=el('li','vault-row'),info=el('div','replay-library-info'),head=el('div','replay-library-row-head');
       if(tab!=='bookmarks')head.append(el('span','vault-place',(r.place??(i+1))+'위'));
-      const shown=tab==='bookmarks'?r.settledScore:r.score;
-      const score=el('strong',integer(shown)<0n?'replay-lost':'replay-won',scoreLabel(shown));
+      const shown=r.score;
+      const score=el('strong',integer(shown)<0n?'replay-lost':'replay-won','실제 득점 '+scoreLabel(shown));
       head.append(score);
       const stamp=new Date(r.finishedAt);
       if(Number.isFinite(stamp.getTime())){const tm=el('time',null,date.format(stamp));tm.dateTime=stamp.toISOString();head.append(tm);}
       info.append(head);
-      if(tab==='hall') {
+      if(publicTab(tab)) {
         const winners=hallWinners(r),team=el('div','vault-winners');
         team.append(el('b','vault-winners-label','승리 팀'));
         if(winners.length) {
@@ -82,18 +84,19 @@ export function openReplayVault({vault,getOwner,onReview,onLogin,start='hall'}) 
         info.append(team);
       }
       const details=el('div','replay-library-details');
-      for(const label of vaultDetails(r,{personal:tab!=='hall'})) details.append(el('span',null,label));
-      if(tab!=='bookmarks' && integer(r.settledScore)!==null && integer(r.settledScore)!==integer(r.score))
-        details.append(el('span','replay-library-tag',(tab==='hall'?'최고 득점자 정산 ':'실제 정산 ')+scoreLabel(r.settledScore)));
+      for(const label of vaultDetails(r,{personal:!publicTab(tab)})) details.append(el('span',null,label));
+      if(integer(r.settledScore)!==null && integer(r.settledScore)!==integer(r.score))
+        details.append(el('span','replay-library-tag','칩 정산 '+scoreLabel(r.settledScore).replace(/점$/,'칩')));
       info.append(details);row.append(info);const actions=el('div','vault-actions');row.append(actions);
-      const watch=btn('plain-button',tab==='hall'?'공개 복기':'복기',async()=>{
+      const watch=btn('plain-button',publicTab(tab)?'공개 복기':'복기',async()=>{
         if(!live(t))return;
         watch.disabled=true;status.textContent='복기 장면을 불러오는 중…';
         try {
-          const record=tab==='hall'?await vault.publicReplay(r.entryId):await vault.replay(owner,r.handId);
+          const record=publicTab(tab)?await vault.publicReplay(r.entryId):await vault.replay(owner,r.handId);
           if(live(t)){
             status.textContent='';
-            onReview(tab!=='hall' && integer(r.settledScore)!==null ? {...record,settledScore:r.settledScore} : record);
+            onReview(!publicTab(tab) && integer(r.score)!==null
+              ? {...record,personalScore:r.score,settledScore:r.settledScore} : record);
           }
         }catch(e){if(live(t))status.textContent=safeText(e);}
         finally{watch.disabled=false;}
@@ -127,19 +130,19 @@ export function openReplayVault({vault,getOwner,onReview,onLogin,start='hall'}) 
     const t=++ticket;
     list.replaceChildren();footer.replaceChildren();used.hidden=true;
     for(const [id,b] of Object.entries(controls))b.setAttribute('aria-pressed',String(tab===id));
-    list.setAttribute('aria-label',tab==='hall'?'전체 상위 10판':labels[tab]);
-    if(tab!=='hall'&&!owner){
+    list.setAttribute('aria-label',tab==='weekly'?'주간 상위 10판':tab==='hall'?'전체 상위 10판':labels[tab]);
+    if(!publicTab(tab)&&!owner){
       status.textContent='내 기록을 보려면 로그인해 주세요.';
       footer.append(btn('plain-button','로그인',()=>{if(live(t)){d.close();onLogin();}}));return;
     }
     status.textContent='기록을 불러오는 중…';
     try{
       let rows;
-      if(tab==='hall'){const result=await vault.hall();if(!live(t))return;rows=result.rows.slice(0,10);}
+      if(publicTab(tab)){const result=await vault.hall(tab==='weekly'?'weekly':'all');if(!live(t))return;rows=result.rows.slice(0,10);}
       else {const result=await vault.mine(owner);if(!live(t))return;rows=tab==='top'?result.top:result.bookmarks;
         if(tab==='bookmarks' && Number.isInteger(result.bookmarkLimit)){used.textContent=rows.length+' / '+result.bookmarkLimit+'판';used.hidden=false;}}
       drawRows(rows,t);
-      status.textContent=success || (rows.length?'':tab==='hall'?'아직 등록된 최고 기록이 없어요.':tab==='top'?'아직 기록된 최고 득점이 없어요.':'아직 보관한 판이 없어요. 내 리플레이 목록에서 원하는 판의 ‘계정에 보관’을 누르세요.');
+      status.textContent=success || (rows.length?'':tab==='weekly'?'이번 주에는 아직 등록된 기록이 없어요.':tab==='hall'?'아직 등록된 최고 기록이 없어요.':tab==='top'?'아직 기록된 최고 득점이 없어요.':'아직 보관한 판이 없어요. 내 리플레이 목록에서 원하는 판의 ‘계정에 보관’을 누르세요.');
     }catch(e){if(live(t)){
       status.textContent=safeText(e);
       footer.append(btn('plain-button','다시 시도',()=>load()));

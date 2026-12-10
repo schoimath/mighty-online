@@ -17,6 +17,7 @@ import {modelLabel, modelSettings, modelSummary, roomModelOption} from './model-
 import {VERSION} from './release.js';
 import {rememberRoom, roomPreferences} from './room-preferences.js';
 import {accountClient} from './account-client.js';
+import {tablePresence,settledWithoutChips,bustNotice} from './table-presence.js';
 import {nicknameError} from './nickname.js';
 import {setupChipLeaderboard} from './chip-leaderboard.js';
 import {setupAccountUI} from './account-ui.js';
@@ -95,6 +96,16 @@ let leavingGeneration = null;
 let departureHand = null, departureTimer;
 let paceRequest = null;
 let lastAccount = null, settledChipHand = null;
+let lastSessionId=null,shownSessionNotice=null;
+const idleNotice='3분 동안 입력이 없어 로비로 돌아왔습니다.';
+const onlineTable=()=>['public','host','guest','spectate','resume'].includes(mode);
+const presence=tablePresence(key=>{if(generation===key)void autoLeaveTable(idleNotice);});
+for(const type of ['pointerdown','pointermove','keydown','wheel','touchstart','input']){
+  document.addEventListener(type,e=>{if(e.isTrusted)presence.input();},{capture:true,passive:true});
+}
+const verifyLogin=()=>{if(!document.hidden)void accountClient.checkGameSession().catch(()=>{});};
+setInterval(verifyLogin,20000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){presence.check();verifyLogin();}});
 let accountUI;
 const replayOwner = () => accountClient.state.user?.id ?? null;
 const localReplays = createLocalReplayLibrary();
@@ -220,10 +231,27 @@ function refreshActiveHand() {
   lookupActiveHand().catch(() => {});
 }
 
+function endReplacedVisit(){
+  // Remaining private-table peers can take over their last confirmed backup.
+  if(mode==='host' && backups?.size){publicListing?.stop();publicListing=null;}
+  stopSession();
+}
 function onAccount(state) {
   if (mode === 'practice' && snapshot?.game) updateSeatBalances($('game'), practiceSeatBalances(state));
   if (!state.ready) return;
   const id = state.user?.id ?? null;
+  if(state.sessionNotice && shownSessionNotice!==state.sessionNotice){
+    shownSessionNotice=state.sessionNotice;
+    if(onlineTable())endReplacedVisit();
+    systemNotice(state.sessionNotice);
+  }
+  if(!state.sessionNotice)shownSessionNotice=null;
+  if(id && id===lastAccount && state.sessionId && lastSessionId && state.sessionId!==lastSessionId && onlineTable()){
+    endReplacedVisit();systemNotice('같은 계정으로 다시 로그인하여 이전 테이블에서 나왔습니다.');
+  }
+  lastSessionId=state.sessionId??null;
+  if(id && onlineTable() && snapshot?.seat>=0 && !snapshot.spectator && !snapshot.game && state.balance===0)
+    void autoLeaveTable('보유 칩이 0이 되어 로비로 돌아왔습니다.');
   if (id && nickname !== tableName(state.user.nickname)) saveName(tableName(state.user.nickname));
   if (id === lastAccount) return;
   personalDialog?.close();
@@ -323,6 +351,9 @@ function trackChipHand(handId, initial = null, hintRevision) {
       settledChipHand = handId;
       if (mode === 'public') publicLobby?.wake();
       if (accountClient.state.user) accountClient.refreshWallet().catch(error => toast(error.message));
+    }
+    if(participantOwner && replayOwner()===participantOwner && settledWithoutChips(data)){
+      void autoLeaveTable(bustNotice(data));return;
     }
     if (mode === 'resume' || mode === 'spectate') {
       snapshot = serverOnlySnapshot(data);
@@ -465,6 +496,7 @@ function toast(message, duration = 4500) {
 }
 
 function showScreen(screen) {
+  presence.sync(onlineTable() && (screen==='game'||screen==='room') ? generation : null);
   for (const name of ['lobby','room','game']) $(name).hidden = screen !== name;
   if (screen === 'lobby' && !document.hidden) chipLeaderboard.refresh();
   $('site-header').hidden = $('site-footer').hidden = screen === 'game';
@@ -929,6 +961,34 @@ async function leaveTable(message, settlement = null) {
   }
   if (token === generation) stopSession(message);
 }
+function systemNotice(message){
+  if($('modal').open)closeModal();
+  modal('접속 안내','<p id="system-notice-text"></p><button class="primary-button" id="system-notice-ok">확인</button>');
+  $('system-notice-text').textContent=message;
+  $('system-notice-ok').onclick=closeModal;
+}
+async function autoLeaveTable(message) {
+  const token=generation;
+  if(!onlineTable() || leavingGeneration===token)return;
+  leavingGeneration=token;
+  const handId=snapshot?.chipHandId, current=chipReader?.current;
+  const playing=handId && !current?.game.result && snapshot?.game && !snapshot.game.result &&
+    mode!=='spectate' && (!snapshot.spectator || resumeHand===handId);
+  const noObservers=(snapshot?.spectators?.length??0)<=(snapshot?.spectator?1:0);
+  const settlement=playing ? {handId,allBots:Boolean(noObservers && current?.bots?.every((b,i)=>b||i===snapshot.seat))} : null;
+  try {
+    if(playing && mode!=='public'){
+      const data=await handOverToAI(handId,noObservers);
+      if(token!==generation)return;
+      rememberDeparture(data,noObservers);
+    }
+    if(token!==generation)return;
+    await leaveTable(undefined,settlement);
+    if(generation===token+1 && mode==='lobby')systemNotice(message);
+  } catch(error) {
+    if(token===generation){stopSession();systemNotice(message+' '+(error.status===410?'': '연결이 끊겨 서버에서 자리 정리를 마칠 때까지 잠시 걸릴 수 있습니다.'));}
+  } finally {if(leavingGeneration===token)leavingGeneration=null;}
+}
 function finishReservedDeparture() {
   const message = mode === 'practice' ? '이번 연습 판을 마치고 로비로 돌아왔습니다.' :
     '이번 판의 칩 정산을 마치고 방에서 나왔습니다.';
@@ -1323,7 +1383,7 @@ function draw() {
     names:remote?.names ?? snapshot.players.map(p => p?.name), isHost:host, scoreboard:snapshot.scoreboard,
     series:remote?.series ?? snapshot.series ?? seriesFromBoard(snapshot.scoreboard, Boolean(snapshot.game.result)),
     seatBalances:mode === 'practice' ? practiceSeatBalances(accountClient.state) : remote?.seatBalances,
-    chipDelta:remote?.myDelta, handDeltas:remote?.deltas, settlementSeat:remote?.mySettlementSeat, resumed:serverOnly,
+    scoreDelta:remote?.myDelta, chipDelta:remote?.myChipDelta ?? remote?.myDelta, handDeltas:remote?.deltas, settlementSeat:remote?.mySettlementSeat, resumed:serverOnly,
     onConnectLobby:mode === 'spectate' && watchOnlyRoom ? reconnectSpectatorLobby : undefined,
     connectingLobby:Boolean(pendingConnect),
     turnDeadline:remote ? chipReader.localTurnDeadline : practice?.turnDeadline,
@@ -2060,7 +2120,7 @@ async function savePublicSetting(key,value) {
 }
 
 async function confirmPublicOffer(lobby, offer) {
-  if (publicOffer?.handId === offer.handId) return;
+  if (leavingGeneration===generation || publicOffer?.handId === offer.handId) return;
   const account = lobby.account;
   if (account !== accountClient.state.user?.id || !accountIdValid(offer.handId) ||
       !mayConfirmPublicDeal(snapshot,offer,roomCode,account)) return;
@@ -2077,7 +2137,7 @@ async function confirmPublicOffer(lobby, offer) {
           !mayConfirmPublicDeal(snapshot,offer,roomCode,account)) throw error;
       await chipRequest(consent);
     }
-    accepted = publicOffer === offer && account === accountClient.state.user?.id &&
+    accepted = leavingGeneration!==generation && publicOffer === offer && account === accountClient.state.user?.id &&
       mayConfirmPublicDeal(snapshot,offer,roomCode,account);
   } catch (error) { if (publicLobby === lobby) handleChipError(error); }
   try {
@@ -2094,11 +2154,24 @@ async function enterServerLobby(name, room, signal, {initialRoomId,watchOnly = f
   let previousView = '', previousNotice, joined = false;
   const lobby = openPublicLobby({
     slot:room.slot, credential:lobbyCredential(room.slot,account),initialRoomId,
+    activity:presence.marker,
     request:(payload,requestSignal) => requestPublicLobby(accountClient,payload,requestSignal,account),
     delay:() => document.hidden ? 15000 : snapshot?.game && !snapshot.game.result ? 4500 : 2400,
     onError(error) {
       if (publicLobby !== lobby) return;
-      if (error.status === 410) stopSession('테이블 연결이 만료되었습니다. 다시 입장해 주세요.');
+      if (error.status === 410) {
+        const handId=snapshot?.chipHandId,owner=replayOwner(),active=!snapshot?.spectator;
+        stopSession();const exited=generation;
+        systemNotice(error.code==='TABLE_IDLE'?idleNotice:error.code==='NO_CHIPS'?bustNotice():'테이블 연결이 만료되었습니다. 다시 입장해 주세요.');
+        if(handId && owner && active) void chipRequest({op:'view',handId}).then(data=>{
+          if(owner!==replayOwner() || !data.game?.result)return;
+          personalRecorder.accept(owner,data);
+          if(exited===generation && mode==='lobby' && settledWithoutChips(data)){
+            systemNotice(bustNotice(data));void accountClient.refreshWallet();
+          }
+        }).catch(()=>{});
+      }
+      else if(error.code==='SESSION_REPLACED'){stopSession();systemNotice(error.message);verifyLogin();}
       else if (error.status === 401) stopSession('로그인 상태를 확인한 뒤 테이블에 다시 입장해 주세요.');
       else toast(error.message);
     },

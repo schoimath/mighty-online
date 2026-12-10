@@ -4,11 +4,12 @@ import {legalPlays} from '../engine.js';
 import {analyzeSetting} from '../table-claim.js';
 import {applyAction, createGame, getView, resolveSetting} from '../table-deal.js';
 import {rngFor} from '../lab/game.js';
+import {withSeenCards} from './setting-history.fixture.mjs';
 
 function endgame(hands, rules={}) {
   const game = createGame({random:rngFor(56), rules});
-  return Object.assign(game, {hands, phase:'play', turn:2, declarer:2, bid:{seat:2,suit:'H',points:14},
-    call:{kind:'none'}, friendKnown:true, discarded:[], trickNo:11 - hands[2].length});
+  return withSeenCards(Object.assign(game, {hands, phase:'play', turn:2, declarer:2, bid:{seat:2,suit:'H',points:14},
+    call:{kind:'none'}, friendKnown:true, discarded:[], trickNo:11 - hands[2].length}));
 }
 
 function mustCall() {

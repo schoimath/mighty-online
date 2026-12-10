@@ -33,6 +33,7 @@ function result(r) {
     ...(s && typeof s.success === 'boolean' ? {setting:{success:s.success, ...(seat(s.claimant) ? {claimant:s.claimant} : {}),
       ...(small(s.remainingTricks,10) ? {remainingTricks:s.remainingTricks} : {}),
       ...(small(s.remainingPoints,20) ? {remainingPoints:s.remainingPoints} : {}),
+      ...(s.teamSweep===true ? {teamSweep:true} : {}),
       ...(Array.isArray(s.line) ? {line:s.line.slice(0,10).map(move).filter(Boolean)} : {})}} : {})};
 }
 

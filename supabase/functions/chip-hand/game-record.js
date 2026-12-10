@@ -60,7 +60,7 @@ export function recordAcceptedMove({gameRecord:record,round,bots}, oldDealNo, se
       ...(round.result.misdealDoubles ? {misdealDoubles:round.result.misdealDoubles} : {}),
       deltas:settlements(round.result,round.bid.suit,record.scoring)};
     if (setting) record.result.setting = {success:setting.success, claimant:setting.claimant, remainingTricks:setting.remainingTricks,
-      remainingPoints:setting.remainingPoints,line:setting.line.map(play)};
+      remainingPoints:setting.remainingPoints,line:setting.line.map(play),...(setting.teamSweep ? {teamSweep:true} : {})};
     record.complete = !record.missingActions;
     delete record.position;
   }

@@ -58,10 +58,11 @@ export function mayConfirmPublicDeal(view, offer, room, account) {
     Object.entries(view.rules).every(([key,value]) => offer.rules?.[key] === value);
 }
 
-export function openPublicLobby({slot,credential,initialRoomId,request,onState,onError,delay}) {
+export function openPublicLobby({slot,credential,initialRoomId,request,onState,onError,delay,activity}) {
   const controller = new AbortController();
   let roomId = initialRoomId, cursor = initialRoomId ? undefined : 0;
   let version = null;
+  let reportedMarker=null,reportedAt=0;
   let timer, polling = false, active = true, warned = false, firstReply = true;
   let queue = Promise.resolve();
   // A mutation and a poll share one cursor. Process complete replies in order
@@ -70,12 +71,18 @@ export function openPublicLobby({slot,credential,initialRoomId,request,onState,o
     const task = queue.then(async () => {
       if (!active) throw new Error('테이블에서 나왔습니다.');
       const payload = {...fields,slot,credential,roomId,op,after:cursor};
+      const marker=activity?.() ?? (op==='join' && activity ? Date.now() : null);
+      // Keep moving a mouse from turning each read-only poll into a room write.
+      // The last marker is sent on a later poll even if the user has stopped.
+      if(Number.isSafeInteger(marker) && marker>0 && marker!==reportedMarker &&
+          (reportedMarker==null || Date.now()-reportedAt>=15000))payload.activity=marker;
       if (op === 'poll' && version !== null) payload.knownVersion = version;
       if (op !== 'poll') payload.requestId ??= crypto.randomUUID();
       const unlink = relayAbort(signal,controller);
       let data;
       try { data = await request(payload,controller.signal); }
       finally { unlink(); }
+      if(payload.activity!=null){reportedMarker=payload.activity;reportedAt=Date.now();}
       if (!active) throw new Error('테이블에서 나왔습니다.');
       if (op === 'leave') return data;
       if (!firstReply && op === 'poll' && version !== null && data.unchanged === true &&

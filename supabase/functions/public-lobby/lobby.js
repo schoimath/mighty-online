@@ -5,6 +5,9 @@ import {normalizeGameSpeed} from '../../../table-timing.js';
 import {beginOffer, acknowledgeOffer, advanceDeals, offerFor, controlNext} from './deals.js';
 
 const LEASE_MS = 120_000;
+const IDLE_MS = 180_000;
+const idle = (m,now) => Number.isFinite(m.inputAt) && now-m.inputAt>=IDLE_MS;
+const newInput = (input,m) => Number.isSafeInteger(input.activity) && input.activity>0 && input.activity>(m.inputSeq??0);
 const HEARTBEAT_MS = 20_000;
 const CHAT_LIMIT = 60;
 const MEMBER_LIMIT = 48;
@@ -45,7 +48,7 @@ function validate(input) {
 }
 
 function newMember(accountId,name,now,seq) {
-  return {accountId,name:name.trim(),seenAt:now,joinedAt:now,joinSeq:seq,receipts:[]};
+  return {accountId,name:name.trim(),seenAt:now,inputAt:now,joinedAt:now,joinSeq:seq,receipts:[]};
 }
 
 function open(input,actor,accountId,now) {
@@ -174,7 +177,7 @@ function unchangedPoll(input,row,actor,accountId,now) {
       s.offer || s.nextRound || s.effects.length) return false;
   const member = s.members[actor], session = s.session;
   if (!member || member.accountId !== accountId || now - member.seenAt >= HEARTBEAT_MS ||
-      Object.values(s.members).some(m => now - m.seenAt >= LEASE_MS)) return false;
+      newInput(input,member) || Object.values(s.members).some(m => m.inputAt==null || now - m.seenAt >= LEASE_MS || idle(m,now))) return false;
   if (!session.chipHandId) return !session.round;
   return session.round && !session.round.result && !session.round.misdealRevealPending &&
     Number.isInteger(row.chipRevision) && row.chipRevision === session.chipRevision;
@@ -296,9 +299,13 @@ export async function operateLobby(input,accountId,api,clock = Date.now) {
     } else ({state,session} = open(input,actor,accountId,now));
 
     const member = state.members[actor];
+    if(!member && !state.effects.length && !['join','leave'].includes(input.op)){
+      if(state.emptyExits?.includes(actor))check(false,'정산 후 보유 칩이 0이 되어 로비로 돌아왔습니다.',410,'NO_CHIPS');
+      if(state.idleExits?.includes(actor))check(false,'3분 동안 입력이 없어 로비로 돌아왔습니다.',410,'TABLE_IDLE');
+    }
     if (member) check(member.accountId === accountId,'입장에 사용한 계정으로 다시 로그인해 주세요.',403);
     if (input.op !== 'join' && input.op !== 'leave') {
-      check(member && now - member.seenAt < LEASE_MS,'입장 시간이 만료되었습니다. 테이블에 다시 입장해 주세요.',410,'LOBBY_MEMBERSHIP_EXPIRED');
+      check(member || state.effects.length || state.offer?.status==='starting','입장 시간이 만료되었습니다. 테이블에 다시 입장해 주세요.',410,'LOBBY_MEMBERSHIP_EXPIRED');
     }
     // Apply already committed effects/intent before another member changes a
     // seat. A failed write can safely retry these operations after a CAS miss.
@@ -312,8 +319,23 @@ export async function operateLobby(input,accountId,api,clock = Date.now) {
     await advanceDeals(state,session,chips,now);
     if (starting && session.chipHandId === starting.handId) state.finishAccount = starting.seats.find(Boolean);
     if (state.offer?.status !== 'starting') {
-      const expired = Object.keys(state.members).filter(key => now - state.members[key].seenAt >= LEASE_MS);
-      for (const key of expired) session = remove(state,session,key);
+      // Give clients that were already here at rollout a full initial idle period.
+      for(const m of Object.values(state.members))m.inputAt??=now;
+      if(state.emptyAccounts){
+        state.emptyExits=[];
+        for(const [key,m] of Object.entries(state.members)){
+          // Also notify a participant who handed this hand to AI and stayed to watch.
+          if(state.emptyAccounts.includes(m.accountId)){
+            state.emptyExits.push(key);session=remove(state,session,key);
+          }
+        }
+        delete state.emptyAccounts;
+      }
+      const expired = Object.keys(state.members).filter(key => now - state.members[key].seenAt >= LEASE_MS || idle(state.members[key],now));
+      for (const key of expired){
+        if(idle(state.members[key],now))state.idleExits=[...(state.idleExits??[]).filter(k=>k!==key),key].slice(-32);
+        session=remove(state,session,key);
+      }
     }
     let message;
     // Release an abandoned edition before creating the next one. This also
@@ -323,12 +345,16 @@ export async function operateLobby(input,accountId,api,clock = Date.now) {
       if (input.op === 'join') {
         const entering = !original || !state.members[actor];
         session = join(state,session,actor,accountId,input.name,now);
+        if(state.emptyExits?.includes(actor))state.emptyExits=state.emptyExits.filter(key=>key!==actor);
+        if(state.idleExits?.includes(actor))state.idleExits=state.idleExits.filter(key=>key!==actor);
         if (entering && input.watchOnly !== true) await seatOnEntry(state,session,actor,api);
       }
       const current = state.members[actor];
+      if(current && newInput(input,current)){current.inputSeq=input.activity;current.inputAt=now;}
       if (current && now - current.seenAt >= HEARTBEAT_MS) current.seenAt = now;
       if (current && !current.receipts.includes(input.requestId)) {
         ({session,message} = await act(state,session,actor,input,api,now));
+        if(!['join','poll','ready','leave'].includes(input.op))current.inputAt=now;
         if (input.requestId && !['join','poll'].includes(input.op) && state.members[actor]) {
           current.receipts.push(input.requestId);
           current.receipts = current.receipts.slice(-20);
@@ -349,6 +375,11 @@ export async function operateLobby(input,accountId,api,clock = Date.now) {
       version = commit.revision;
     }
     if ((abandoned && input.op === 'join') || maintenance || state.effects.length || state.offer?.status === 'starting') continue;
+    if(!state.members[actor] && !['leave','join'].includes(input.op)) {
+      if(state.emptyExits?.includes(actor))check(false,'정산 후 보유 칩이 0이 되어 로비로 돌아왔습니다.',410,'NO_CHIPS');
+      if(member && idle(member,now))check(false,'3분 동안 입력이 없어 로비로 돌아왔습니다.',410,'TABLE_IDLE');
+      check(false,'입장 시간이 만료되었습니다. 테이블에 다시 입장해 주세요.',410,'LOBBY_MEMBERSHIP_EXPIRED');
+    }
     return publicResult(state,session,actor,input,roomId,version,now);
   }
   throw Object.assign(new Error('테이블이 변경되고 있습니다. 잠시 후 다시 시도해 주세요.'),{status:409});

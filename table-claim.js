@@ -1,146 +1,158 @@
-import {DECK, jokerActive, legalPlays, mighty, strength} from './engine.js';
+import {DECK, jokerActive, leadSuit, legalPlays, mighty, strength, winningPlay} from './engine.js';
 
-// The claimant must keep the lead throughout, so every follower responds to the
-// same lead, independently of earlier followers. An inactive Joker lead already
-// loses to the first ordinary card and never needs to be expanded.
-export function analyzeSetting(round, {maxWork = 160_000} = {}) {
-  const claimant = round.turn;
-  if (round.phase !== 'play' || !Number.isInteger(claimant) || !round.hands[claimant]?.length || round.trick.length) {
+// Only facts the leader can observe are passed to the solver or its cache.
+export function settingPosition(round) {
+  const {phase,turn,declarer,trickNo,bid,rules,call,friendKnown} = round;
+  return {phase,turn,declarer,trickNo,bid:{suit:bid.suit},rules:{...rules},trick:[...round.trick],
+    hand:[...(round.hands?.[turn] ?? round.hand ?? [])],
+    discarded:turn===declarer ? [...(round.discarded ?? [])] : [],
+    call:call ? {...call} : null,friendKnown:!!friendKnown,friend:friendKnown ? round.friend : null,
+    playedTricks:(round.playedTricks ?? []).map(t=>({cards:t.cards.map(p=>({...p}))}))};
+}
+
+function domains(v, unseen) {
+  const excluded=Array.from({length:5},()=>new Set()), master=mighty(v.bid.suit);
+  for (const {cards} of v.playedTricks) {
+    const before=[];
+    for (const p of cards) {
+      // Mighty and Joker can ignore the led suit, so neither proves a void.
+      if (Number.isInteger(p.seat) && before.length && p.card!==master && p.card!=='JK') {
+        const follow=leadSuit(before);
+        if (follow && p.card[0]!==follow) excluded[p.seat].add(follow);
+        if (before[0].jokerCall) excluded[p.seat].add('JK');
+      }
+      before.push(p);
+    }
+  }
+  return unseen.map(c=>[0,1,2,3,4].filter(s=>s!==v.turn && !excluded[s].has(c) && !excluded[s].has(c[0]))
+    .concat(v.turn===v.declarer && v.discarded.length===3 ? [] : [5]));
+}
+
+const cutoff=Symbol('inconclusive');
+export function analyzeSetting(round,{maxWork=36000}={}) {
+  if (round.phase!=='play' || !Number.isInteger(round.turn) || round.trick.length) {
     throw new Error('선을 잡고 첫 카드를 내기 전인 플레이어만 세팅을 판정할 수 있습니다.');
   }
-  const own = round.hands[claimant];
-  const others = round.hands.filter((_, seat) => seat !== claimant);
-  const master = mighty(round.bid.suit);
-  if (others.some(hand => hand.includes(master))) return {success:false};
-
-  const full = (1 << own.length) - 1;
-  const base = full + 1;
-  const size = new Uint8Array(base);
-  for (let mask = 1; mask <= full; mask++) size[mask] = 1 + size[mask & (mask - 1)];
-  const stateAt = (mask, trick) => ({
-    rules:round.rules, bid:round.bid, trickNo:round.trickNo + own.length - size[mask], trick
-  });
-  const held = (cards, mask) => cards.filter((_, i) => mask & (1 << i));
-  const ownLeads = [];
-  const replyCaches = others.map(() => new Map());
-  const memo = Array.from({length:base}, () => new Map());
-  const relevant = [];
-  const rankOrder = cards => cards.map((card, i) => [card, i])
-    .sort(([a], [b]) => DECK.indexOf(a) - DECK.indexOf(b));
-  const sortedOthers = others.map(rankOrder);
-  let work = 0;
-  const exhausted = Symbol('setting search limit');
-  function spend() {
-    if (++work > maxWork) throw exhausted;
-  }
-
-  function leads(mask) {
-    if (ownLeads[mask]) return ownLeads[mask];
-    const state = stateAt(mask, []);
-    ownLeads[mask] = legalPlays(state, held(own, mask)).map(move => {
-      const index = own.indexOf(move.card);
-      const trick = [move];
-      const active = jokerActive(state, trick);
-      const variant = move.jokerCall ? 5 : move.suit ? 1 + 'SHDC'.indexOf(move.suit) : 0;
-      return {move, next:mask ^ (1 << index), id:index * 6 + variant,
-        state:{...state, trick}, value:strength(move.card, round.bid.suit, trick, active), active};
-    }).filter(lead => lead.move.card !== 'JK' || lead.active);
-    return ownLeads[mask];
-  }
-
-  function response(seat, mask, lead) {
-    // Mask size fixes the trick number, including opening/final Joker effects.
-    const cache = replyCaches[seat], key = mask * (own.length * 6) + lead.id;
-    if (cache.has(key)) return cache.get(key);
+  const v=settingPosition(round), own=v.hand, n=own.length, trump=v.bid.suit, master=mighty(trump);
+  if (!n) throw new Error('손패가 비어 있습니다.');
+  const known=new Set([...own,...v.discarded,...v.playedTricks.flatMap(t=>t.cards.map(p=>p.card))]);
+  const unseen=DECK.filter(c=>!known.has(c)), possible=domains(v,unseen), full=(1<<n)-1;
+  const where=c=>possible[unseen.indexOf(c)] ?? [], live=c=>where(c).some(s=>s!==5);
+  const teamCard=c=>{
+    if (v.turn===v.declarer && v.call?.kind==='card' && v.call.card===c) return true;
+    if (!v.friendKnown && v.call?.kind!=='none' && !own.includes(v.call?.card)) return false;
+    const ally=s=>s===v.declarer || s===(own.includes(v.call?.card) ? v.turn : v.friend);
+    return where(c).every(s=>s===5 || ally(s)===ally(v.turn));
+  };
+  let work=0;
+  const spend=()=>{if (++work>maxWork) throw cutoff;};
+  const ordinary=unseen.filter(c=>c!=='JK' && c!==master && live(c));
+  const trumps=ordinary.filter(c=>c[0]===trump);
+  const held=mask=>own.filter((_,i)=>mask&(1<<i));
+  const state=(i,trick=[])=>({rules:v.rules,bid:v.bid,trickNo:v.trickNo+i,trick});
+  const failed=new Set();
+  // Count how many trumps ANY ONE opponent might still hold, even if the
+  // actual K and Q are split. Do not count a forced draw with free specials.
+  function solo(mask,maxTrumps,joker) {
     spend();
-    const options = legalPlays(lead.state, held(others[seat], mask));
-    let next = null;
-    if (!options.some(({card}) => strength(card, round.bid.suit, lead.state.trick, lead.active) > lead.value)) {
-      next = [];
-      const legal = new Set(options.map(o => o.card));
-      const suits = new Set();
-      // Within one ordinary suit the weakest legal discard is the strongest
-      // defense: keeping the higher card can mimic every future lower one.
-      // First check *all* legal cards above for an immediate overtake.
-      for (const [card, i] of sortedOthers[seat]) {
-        if (!legal.has(card) || suits.has(card[0])) continue;
-        suits.add(card[0]);
-        next.push(mask ^ (1 << i));
-      }
+    if (!mask) return [];
+    const key=(mask*11+maxTrumps)*2+Number(joker);
+    if (failed.has(key)) return null;
+    const h=held(mask), st=state(n-h.length);
+    for (const move of legalPlays(st,h)) {
+      const trick=[move], active=jokerActive(st,trick), val=strength(move.card,trump,trick,active);
+      if (move.card==='JK' && !active || move.jokerCall && !joker) continue;
+      if (joker && strength('JK',trump,trick,active)>val) continue;
+      if (ordinary.some(c=>(maxTrumps||c[0]!==trump) && strength(c,trump,trick,active)>val)) continue;
+      const next=solo(mask^(1<<own.indexOf(move.card)),Math.max(0,maxTrumps-Number(leadSuit(trick)===trump && !joker)),joker && !move.jokerCall);
+      if (next) return [move,...next];
     }
-    cache.set(key, next);
-    return next;
+    failed.add(key); return null;
   }
 
-  function relevantCards(ownMask) {
-    if (relevant[ownMask]) return relevant[ownMask];
-    const remaining = held(own, ownMask);
-    const suits = new Set(remaining.includes('JK') ? 'SHDC' : remaining.map(card => card[0]));
-    suits.add(round.bid.suit);
-    // A defender's cards in suits that can never be led or trump are
-    // interchangeable discards. The number of such cards is implied by depth.
-    relevant[ownMask] = others.map(hand => hand.reduce((mask, card, i) =>
-      card === 'JK' || suits.has(card[0]) ? mask | (1 << i) : mask, 0));
-    return relevant[ownMask];
-  }
-
-  function solve(ownMask, hands) {
-    spend();
-    const relevantNow = relevantCards(ownMask);
-    const key = hands.reduce((value, hand, seat) => value * base + (hand & relevantNow[seat]), 0);
-    const known = memo[ownMask].get(key);
-    if (known !== undefined) return known;
-    // One lead must withstand every reply. Recurse after the cards are shown
-    // so the claimant's next lead can depend on what all four players played.
-    for (const lead of leads(ownMask)) {
+  // Generate each possible placement (including unknown burials) once and
+  // eliminate any fixed line for which even ONE legal player response fails.
+  function exact() {
+    if (n>3 || !v.call || v.trickNo+n!==11) throw cutoff;
+    const buried=unseen.length-4*n;
+    if (buried<0 || buried>3 || v.turn===v.declarer && buried!==3-v.discarded.length) throw cutoff;
+    const limits=Array(5).fill(n).concat(buried); limits[v.turn]=0;
+    const hands=Array.from({length:6},()=>[]); hands[v.turn]=[...own];
+    const cards=unseen.map((c,i)=>[c,possible[i]]).sort((a,b)=>a[1].length-b[1].length);
+    function valid(line,friend) {
+      const attack=s=>s===v.declarer || s===friend;
+      function turn(i,seat,trick) {
+        spend();
+        const st=state(i,trick), h=hands[seat];
+        let options=legalPlays(st,h);
+        if (seat===v.turn) options=options.filter(p=>p.card===line[i].card &&
+          (trick.length || p.suit===line[i].suit && p.jokerCall===line[i].jokerCall));
+        if (!options.length) return false;
+        return options.every(move=>{
+          const nextTrick=[...trick,{seat,...move}], at=h.indexOf(move.card);
+          h.splice(at,1);
+          let good;
+          if (nextTrick.length===5) {
+            const winner=winningPlay(st,nextTrick).seat;
+            good=attack(winner)===attack(v.turn) && (i+1===n || turn(i+1,winner,[]));
+          } else good=turn(i,(seat+1)%5,nextTrick);
+          h.splice(at,0,move.card);
+          return good;
+        });
+      }
+      return turn(0,v.turn,[]);
+    }
+    let candidates=[];
+    function lines(mask,prefix) {
       spend();
-      const options = [];
-      for (let seat = 0; seat < hands.length; seat++) {
-        const replies = response(seat, hands[seat], lead);
-        if (!replies) break;
-        const relevantNext = relevantCards(lead.next)[seat];
-        const seen = new Set();
-        options.push(replies.filter(mask => {
-          const projection = mask & relevantNext;
-          if (seen.has(projection)) return false;
-          seen.add(projection);
-          return true;
-        }));
-      }
-      if (options.length !== hands.length) continue;
-      const nextHands = hands.slice();
-      function allReplies(seat) {
-        if (seat === hands.length) return solve(lead.next, nextHands);
-        return options[seat].every(hand => { nextHands[seat] = hand; return allReplies(seat + 1); });
-      }
-      if (!lead.next || allReplies(0)) {
-        memo[ownMask].set(key, lead);
-        return lead;
+      if (!mask) {candidates.push(prefix);return;}
+      for (const move of legalPlays(state(prefix.length),held(mask))) {
+        lines(mask^(1<<own.indexOf(move.card)),[...prefix,move]);
       }
     }
-    memo[ownMask].set(key, null);
-    return null;
+    lines(full,[]);
+    let worlds=0;
+    function world(i) {
+      spend();
+      if (!candidates.length) return;
+      if (i===cards.length) {
+        if (v.call.kind==='first' && !v.friendKnown) throw cutoff;
+        const holder=v.call.kind==='card' ? hands.findIndex(h=>h.includes(v.call.card)) : -1;
+        const friend=v.friendKnown ? v.friend : holder>=0 && holder<5 && holder!==v.declarer ? holder : null;
+        worlds++;
+        candidates=candidates.filter(line=>valid(line,friend));
+        return;
+      }
+      const [c,dest]=cards[i];
+      for (const s of dest) if (hands[s].length<limits[s]) {
+        hands[s].push(c);world(i+1);hands[s].pop();
+        if (!candidates.length) break;
+      }
+    }
+    world(0);
+    if (!worlds) throw cutoff;
+    return candidates[0] ?? null;
   }
 
   try {
-    let hands = others.map(() => full);
-    let lead = solve(full, hands);
-    if (!lead) return {success:false};
-    // Replay one branch of the proven strategy. Only the claimant's leads are public.
-    const line = [];
-    while (lead) {
-      line.push(lead.move);
-      if (!lead.next) break;
-      hands = hands.map((mask, seat) => response(seat, mask, lead)[0]);
-      lead = solve(lead.next, hands);
+    spend();spend();
+    if (!live(master)) {
+      const line=solo(full,Math.min(n,trumps.length),live('JK'));
+      if (line) return {success:true,line};
     }
-    return {success:true, line};
-  } catch (error) {
-    if (error !== exhausted) throw error;
-    return {success:false, indeterminate:true};
-  }
+    // All our cards are ordinary trump. Any one of them is legal whatever
+    // suit a winning partner leads. Every card capable of beating our
+    // weakest trump must either be gone or necessarily belong to our team.
+    if (own.every(c=>c[0]===trump && c!==master) &&
+        (!live(master)||teamCard(master)) &&
+        (!live('JK')||teamCard('JK')||Array.from({length:n},(_,i)=>!jokerActive(state(i),[])).every(Boolean))) {
+      const trick=[{card:own[0]}], low=Math.min(...own.map(c=>strength(c,trump,trick,false)));
+      if (trumps.every(c=>strength(c,trump,trick,false)<low || teamCard(c))) {
+        return {success:true,line:own.map(card=>({card})),teamSweep:true};
+      }
+    }
+    const line=exact();
+    return line ? {success:true,line,teamSweep:true} : {success:false};
+  } catch(e) {if(e!==cutoff) throw e;return {success:false,indeterminate:true};}
 }
-
-export function canSweepRemaining(round) {
-  return analyzeSetting(round).success;
-}
+export function canSweepRemaining(round) {return analyzeSetting(round).success;}

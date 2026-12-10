@@ -1,8 +1,7 @@
 import {validateTableRules as validateRules} from '../../../table-deal.js';
 import {reservedNickname,reservedNameMessage} from '../../../nickname.js';
 import {applyAction, canDeclareSetting, concealNextDeal, createGame, getSpectatorView, getTableBotObservation, getView, resolveSetting} from '../../../table-deal.js';
-import {analyzeSetting} from '../../../table-claim.js';
-import {shouldDeclareSetting} from '../../../bot-setting.js';
+import {analyzeSetting, settingPosition} from '../../../table-claim.js';
 import {roundScoringVersion, settlements} from '../../../table-scoring.js';
 import {handSeries} from '../../../table-series.js';
 import {jokerWasPlayed, withJokerStatus} from '../../../table-joker.js';
@@ -143,10 +142,11 @@ function nameAt(row, seat) {
 const settingProofs = new Map();
 function settingProof(round, seat) {
   if (!canDeclareSetting(round, seat)) return null;
-  const key = JSON.stringify([seat, round.trickNo, round.bid.suit, round.rules, round.hands]);
+  const position = settingPosition(round);
+  const key = JSON.stringify(position);
   if (!settingProofs.has(key)) {
     if (settingProofs.size >= 64) settingProofs.delete(settingProofs.keys().next().value);
-    settingProofs.set(key, analyzeSetting(round));
+    settingProofs.set(key, analyzeSetting(position));
   }
   return settingProofs.get(key);
 }
@@ -166,6 +166,9 @@ function present(row, id, now) {
   const game = seat >= 0 ? project(getView(round, seat, settingProof(round, seat)?.success)) : publicGame;
   if (game.phase === 'discard' && seat === game.declarer) game.incomingCards = [...round.knownKitty];
   const deltas = round.result ? settlements(round.result, round.bid.suit, roundScoringVersion(round)) : null;
+  // Game points stay intact even when the official chip transfer is capped.
+  // Hands already open at rollout use their original one-chip-per-point rule.
+  const chipDeltas = row.settled && deltas ? state.chipDeltas ?? deltas : null;
   const deadline = revealing ? null : turnDeadline(state);
   const thinkingDeadline = deadline !== null && state.thinkingTime?.[round.turn] > 0 ? deadline - HUMAN_TURN_MS : null;
   const showBanks = !round.result && state.thinkingTime;
@@ -185,6 +188,7 @@ function present(row, id, now) {
     autoPlay:true, dueAt:revealing ? hold : deadline ?? state.dueAt, turnDeadline:deadline, serverNow:now, lastTimedAction:state.lastTimedAction ?? null,
     thinkingDeadline, seatTimeBanks, timeBankMs:state.thinkingTime ? THINKING_TIME_MS : 0,
     deltas, ...(owner >= 0 && deltas ? {myDelta:deltas[owner], mySettlementSeat:owner} : {}),
+    ...(chipDeltas ? {chipDeltas, ...(owner >= 0 ? {myChipDelta:chipDeltas[owner]} : {})} : {}),
     ...(id === row.host ? {publicGame} : {})};
 }
 
@@ -254,7 +258,7 @@ function advanceDue(row, now, catchup) {
     const view = getTableBotObservation(s.round, seat);
     const memory = assisted && !isExternalModel(s.models[seat])
       ? memoryForReplacement(s.models[seat], s.history[seat]) : s.memory[seat];
-    const next = !assisted && shouldDeclareSetting(view) && settingProof(s.round, seat)?.success
+    const next = !assisted && settingProof(s.round, seat)?.success
       ? {action:{type:'claim'}}
       : run({modelId:s.models[seat], view, memory});
     const source = assisted ? 'timeout' : row.seats[seat] ? 'substitute' : 'ai';
@@ -430,7 +434,10 @@ export async function operateHand(input, accountId, db, now = Date.now(), playba
       if (claiming) check(deadline === null || now < deadline, '세팅을 선언할 시간이 지났습니다.', 409);
       if (row.state.soloPresenceUntil != null) updateSoloPresence(row.state, now);
       if (deadline !== null && now >= deadline) advanceDue(row, now, false);
-      else move(row, input.action, now);
+      else {
+        move(row, input.action, now);
+        (row.state.lastSeatInput ??= Array(5).fill(null))[seat]=now;
+      }
       row = await db.save(row);
     }
     if (claiming) {

@@ -1,7 +1,7 @@
 import {DECK, jokerActive, leadSuit, legalPlays, mighty, strength} from './engine.js';
 
-// The bot considers a claim using its own cards and the tricks everyone saw.
-// The game verifies the strategy against the actual deal before accepting it.
+// The contract heuristic uses this personal-sweep estimate when choosing a
+// friend. Actual offers to human and AI leaders use table-claim.js.
 export function shouldDeclareSetting(view) {
   if (view.phase !== 'play' || view.turn !== view.seat ||
       view.trick.length || view.trickNo >= 10 || view.hand.length < 2 || view.settingAwaitingFriend) return false;

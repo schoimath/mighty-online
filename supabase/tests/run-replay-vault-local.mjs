@@ -18,11 +18,12 @@ const call=(op,user=null,hand=null,entry=null,offset=0,role='service_role')=>db.
   return (await tx.query('select public.mighty_replay_vault($1,$2,$3,$4,$5) v',[op,user,hand,entry,offset])).rows[0].v;
 });
 const me=uuid(),other=uuid(); let ordinal=0;
-async function finish(user,score,{exponent=0,sub=false,complete=true,names,realState}={}){
+async function finish(user,score,{exponent=0,sub=false,complete=true,names,realState,bookedAt,rawPoints}={}){
   const id=uuid(),r={won:score>0,points:score>0?20:5,target:16,declarer:0,friend:null,...(exponent?{misdealDoubles:exponent}:{})};
   const state={bots:[sub,true,true,true,true],names:names??['SECRET owner','AI 두','AI 셋','AI 넷','AI 다섯'],round:{bid:{suit:'N',points:16},result:r},
     gameRecord:{format:1,complete,result:r,seats:[{initial:'human'},...Array(4).fill({initial:'ai'})]}};
-  const at=new Date(Date.UTC(2026,11,5,0,ordinal++)).toISOString();
+  if(rawPoints!==undefined)state.scoreDeltas=[rawPoints,0,0,0,0];
+  const at=bookedAt??new Date(Date.UTC(2026,11,5,0,ordinal++)).toISOString();
   await db.query("insert into mighty_private.hands(id,room,host_id,seats,manifest,state) values($1,'TEST01',$2,array[$2::uuid,null,null,null,null],repeat('0',64),$3::jsonb)",[id,user,JSON.stringify(realState??state)]);
   await db.query("insert into mighty_private.chip_entries(kind,hand_id,user_id,delta,balance_after,booked_at) values('settlement',$1,$2,$3,1000,$4)",[id,user,String(score*2**exponent),at]);
   await db.query('update mighty_private.hands set settled=true where id=$1',[id]);return id;
@@ -76,7 +77,7 @@ try{
   // same HTTP handler the site calls. With no live Supabase or customer data.
   let signedUser=null;
   const api=vaultHandler({url:'https://offline.invalid',publicKey:'example',serviceKey:'sb_secret_example',send:async(url,opt)=>{
-    if(url.endsWith('/auth/v1/user'))return Response.json({id:signedUser,email:'local@example.invalid',email_confirmed_at:'ok'});
+    if(url.endsWith('/mighty_game_session'))return Response.json({id:signedUser,email:'local@example.invalid',email_confirmed_at:'ok'});
     const p=JSON.parse(opt.body);return Response.json(await call(p.p_op,p.p_user,p.p_hand,p.p_entry,p.p_offset));
   }});
   const read=async(payload,auth=false)=>{const res=await api(new Request('https://offline.invalid',{method:'POST',
@@ -311,4 +312,43 @@ try{
   for(const role of ['anon','authenticated','service_role'])await assert.rejects(()=>db.transaction(async tx=>{
     await tx.exec('set local role '+role);await tx.query('select * from mighty_private.replay_global_top()');}),e=>e.code==='42501');
   console.log('PASS global ten distinct hands, human and AI winner rosters, stable hand references, historic backfill, personal five, bookmarks, eviction, deterministic ties, inactive accounts, service permissions');
+  const owner=uuid();
+  await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'week@example.invalid',now())",[owner]);
+  const monday=new Date(await one("select date_trunc('week',now() at time zone 'Asia/Seoul') at time zone 'Asia/Seoul' v")).getTime();
+  const boundary=new Date(monday).toISOString(), sunday=new Date(monday-1).toISOString();
+  for(let i=0;i<11;i++)await finish(owner,22000+i,{bookedAt:sunday});
+  // Pruned under the old per-account rule, but these should win their respective period.
+  const doubled=await finish(owner,4000,{exponent:3,bookedAt:sunday});
+  const weak=await finish(owner,100,{bookedAt:boundary}),same=await finish(owner,100,{bookedAt:boundary});
+  assert.equal(await one('select count(*)::int v from mighty_private.replay_entries where hand_id=$1',[weak]),0);
+  await call('save',owner,same);
+  await migration('hall_actual_weekly_rankings');
+  const publicId=id=>one('select mighty_private.replay_hall_id($1) v',[id]);
+  const all=(await read({op:'hall'})).rows, week=(await read({op:'hall-weekly'})).rows;
+  assert.equal(all.length,10);assert.equal(all[0].score,'32000');assert.equal(all[0].entryId,await publicId(doubled));
+  assert.equal(week.some(r=>r.entryId===all[0].entryId),false);
+  const weakId=await publicId(weak), sameId=await publicId(same);
+  const w1=week.find(r=>r.entryId===weakId),w2=week.find(r=>r.entryId===sameId);
+  assert.equal(w1.score,'100');assert.equal(w1.place,w2.place);
+  assert.deepEqual(w1.winnerIsTopScorer,[true]);assert.deepEqual(w1.winnerIsAi,[false]);
+  assert.equal((await call('public-replay',null,null,weakId)).handId,weak);
+  assert.deepEqual(await call('replay',owner,weak),unavailable);
+  const personal=await call('mine',owner);
+  assert.equal(personal.top.length,5);assert.equal(personal.top[0].score,'32000');
+  assert.equal(personal.bookmarks[0].handId,same);
+  assert.ok(!all.some(r=>r.entryId===row.entryId));assert.ok(week.some(r=>r.entryId===row.entryId));
+  const weeklyOnly=(await read({op:'public-replay',entryId:row.entryId})).record;
+  assert.deepEqual(weeklyOnly,spectator);
+  // Future balance-limited transfers still rank the original personal game points.
+  const capped=await finish(owner,1,{rawPoints:40000,bookedAt:boundary});
+  const champ=(await read({op:'hall-weekly'})).rows[0];assert.equal(champ.entryId,await publicId(capped));
+  assert.equal(champ.score,'40000');assert.equal(champ.settledScore,'1');
+  for(let i=0;i<10;i++)await finish(owner,200+i,{bookedAt:boundary});
+  assert.deepEqual(await call('public-replay',null,null,weakId),unavailable);
+  assert.deepEqual(await call('public-replay',null,null,sameId),unavailable);
+  assert.equal((await call('replay',owner,same)).handId,same);
+  for(const role of ['anon','authenticated']){
+    await assert.rejects(()=>call('hall-weekly',null,null,null,0,role),e=>e.code==='42501');
+  }
+  console.log('PASS multiplied historical/weekly scores, KST Monday boundary, weekly-only masked replays, ties, evictions, personal bookmarks and capped chip amounts');
 }finally{await db.close();}
