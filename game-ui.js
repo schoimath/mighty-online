@@ -1,3 +1,4 @@
+import {settingHandMarkup} from './setting-hands.js';
 import {handOutcome, isCoveredSeat, scoreTable, seatPile, seatStanding, settingPenaltyPile, signedScore} from "./score-ui.js";
 import {DECK, leadSuit, mighty, pointsIn} from "./engine.js";
 import {DEFAULT_TABLE_RULES as DEFAULT_RULES} from "./table-deal.js";
@@ -218,7 +219,7 @@ function seatMarkup(ui, nameAt) {
       const value = last ? (last.pass ? "패스" : suitMark(last.suit) + " " + escapeHtml(last.points) + "점") : (isTurn ? "입찰 차례" : "대기");
       call = `<span class="g-seat-call">${value}</span>`;
     }
-    return `<div class="g-seat g-seat-${offset} ${isTurn ? "g-seat-active" : ""} ${leader ? "g-seat-bidder" : ""} ${resolving?.winner === seat ? "g-trick-winner" : ""}" data-seat="${seat}" data-seat-role="${visibleRole(view, seat)}" role="group" aria-label="${escapeHtml(name)} 자리${model ? ' · ' + escapeHtml(model) : ''}"${model ? ' title="' + escapeHtml(model) + '"' : ""}><div class="g-seat-head">${header}</div>${call}${seatPile(view, seat)}${modelLine}</div>`;
+    return `<div class="g-seat g-seat-${offset} ${isTurn ? "g-seat-active" : ""} ${leader ? "g-seat-bidder" : ""} ${resolving?.winner === seat ? "g-trick-winner" : ""}" data-seat="${seat}" data-seat-role="${visibleRole(view, seat)}" role="group" aria-label="${escapeHtml(name)} 자리${model ? ' · ' + escapeHtml(model) : ''}"${model ? ' title="' + escapeHtml(model) + '"' : ""}><div class="g-seat-head">${header}</div>${view.phase === "result" && view.result?.setting?.success ? settingHandMarkup(view.settingHands, seat, view.bid?.suit) : ""}${call}${seatPile(view, seat)}${modelLine}</div>`;
   });
 }
 function setFlightOffset(element, prefix, from, to) {
@@ -759,7 +760,7 @@ function settingLineMarkup(view, nameAt) {
       ${note ? `<small class="g-setting-note">${note}</small>` : ""}</li>`;
   }).join("");
   const name = escapeHtml(nameAt(setting.claimant ?? view.result.declarer));
-  return `<section class="g-setting-line" aria-label="${name}의 세팅 카드 순서"><h2><span title="${name}">${name}</span> · 세팅 성공</h2>
+  return `<section class="g-setting-line" aria-label="${name}의 세팅 카드 순서"><h2><span title="${name}">${name}</span> · 세팅 성공</h2><small class="g-setting-count">남은 ${line.length}트릭 보장</small>
     <ol start="${firstTrick}" style="--setting-columns:${Math.min(5, line.length)}">${cards}</ol></section>`;
 }
 
@@ -1596,7 +1597,7 @@ export function rulesContent(rules = DEFAULT_RULES, scoringVersion = TABLE_SCORI
     <p>${redealRule} 다시 나눈 패는 경기 판수에 세지 않습니다. 한 판을 정산하면 다음 판은 1배로 시작합니다.</p>
     <h3>프렌드</h3><p>주공이 부른 카드를 가진 사람이 프렌드입니다. 기본 선택은 마이티, 조커, 가장 높은 기루다 순서이며 주공이 들고 있거나 묻은 카드는 건너뜁니다. 예를 들어 마이티·조커·기루다 A가 주공에게 있으면 기루다 K가 기본입니다. 해당하는 카드가 없으면 노프렌드입니다. 부른 카드가 나오면 모두에게 정체가 공개됩니다.${firstFriend} 노프렌드를 선택하거나 주공이 가진 카드나 묻은 카드를 부르면 혼자 플레이합니다.</p>
     <h3>카드 내기</h3><p>주공부터 한 장씩 냅니다. 선이 낸 무늬가 손에 있으면 따라야 합니다. 마이티와 조커는 무늬에 관계없이 낼 수 있습니다. 첫 트릭에서는 다른 무늬를 낼 수 있으면 기루다로 시작할 수 없습니다. 트릭을 이긴 사람이 다음 선입니다.</p>
-    <h3>세팅</h3><p>주공·프렌드·야당 누구든 1~9트릭에서 선을 잡으면 세팅할 수 있습니다. 내게 보인 정보만으로, 남은 패가 어떻게 나뉘어 있고 다른 네 사람이 어떻게 내더라도 우리 팀이 모든 트릭을 따는 카드 순서가 확인되면 버튼이 나타납니다. 선언하면 그 순서를 보드 중앙에 공개하고 판을 정산합니다. 묻은 점수는 주공에게 돌아갑니다. 마지막 트릭은 직접 플레이합니다.</p>
+    <h3>세팅</h3><p>주공·프렌드·야당 누구든 1~9트릭에서 선을 잡으면 세팅할 수 있습니다. 내게 보인 정보만으로, 남은 패가 어떻게 나뉘어 있고 다른 네 사람이 어떻게 내더라도 우리 팀이 모든 트릭을 따는 카드 순서가 확인되면 버튼이 나타납니다. 선언하면 그 순서를 보드 중앙에 공개하고 판을 정산합니다. 각 이름 아래에는 그때 남은 손패가 펼쳐지며, 관전과 명예의 전당 복기에서도 볼 수 있습니다. 묻은 점수는 주공에게 돌아갑니다. 마지막 트릭은 직접 플레이합니다.</p>
     <h3>마이티와 조커</h3><p>가장 센 카드는 스페이드 A입니다. 스페이드가 기루다일 때는 다이아몬드 A가 마이티입니다. 그다음은 조커, 기루다, 선의 무늬 순입니다. 같은 무늬 안에서는 A가 가장 높고 2가 가장 낮습니다.</p>
     <p>${jokerTiming}</p>
     <p>${jokerCallFrom} 선이 클로버 3으로 조커콜을 선언할 수 있습니다. 조커를 가진 사람은 조커 또는 마이티를 내야 하며, 조커는 그 트릭에서 가장 약합니다. 클로버가 기루다일 때의 조커콜 카드는 스페이드 3입니다. 조커가 한 번 나오면 손패의 조커콜 표식이 사라지고 그 카드는 일반 3으로 냅니다.</p>

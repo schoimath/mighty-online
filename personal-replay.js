@@ -1,3 +1,4 @@
+import {validSettingHands} from './setting-hands.js';
 import {pointsIn} from './engine.js';
 
 // Only the signed-in seat's live projection is a source. In particular, never
@@ -118,7 +119,13 @@ export function appendPersonalReplay(previous, receipt, now = Date.now()) {
   let last = steps.at(-1), partial = previous?.partial ?? false;
   if (previous?.revision === receipt.revision && !(last?.event.type === 'misdeal' && g.dealNo === last.dealNo + 1)) return previous;
   if ((last && g.dealNo < last.dealNo) || (g.phase === 'result' && !result(g.result))) return previous ?? null;
-  const add = (pos, event) => { last = {...pos,event}; steps.push(last); };
+  const reveal = g.phase === 'result' && g.result?.setting?.success === true &&
+    validSettingHands(g.settingHands,g.result.setting.remainingTricks) ? g.settingHands.map(h=>h.slice()) : null;
+  const add = (pos, event) => {
+    last = {...pos,event};
+    if (reveal && (event.type === 'claim' || event.type === 'result')) last.settingHands = reveal;
+    steps.push(last);
+  };
   const save = () => {
     if (!steps.length) return previous ?? null;
     if (previous && steps.length === past.length && partial === previous.partial && receipt.revision === previous.revision) return previous;

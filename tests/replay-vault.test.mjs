@@ -7,6 +7,7 @@ import {analyzeSetting} from '../table-claim.js';
 import {rngFor} from '../lab/game.js';
 import {beginGameRecord,recordAcceptedMove,recordSubstitution} from '../supabase/functions/chip-hand/game-record.js';
 import {replayProjection} from '../supabase/functions/replay-vault/projection.js';
+import {practiceReviewMarkup} from '../practice-review-ui.js';
 import {vaultHandler} from '../supabase/functions/replay-vault/handler.js';
 
 function archive({replace=false,redeal=false,misdeal=false,doubleMisdeal=true,claim=false,seat=0,seed=5}={}) {
@@ -94,9 +95,29 @@ test('recorded sweep claims retain the declared line without manufacturing unpla
   let found;
   for(let seed=1;seed<=30&&!found;seed++){const input=archive({claim:true,seed});if(input.record.result.setting)found=input;}
   assert.ok(found);
+  const deal=found.record.deals.at(-1);
+  // Reconstruct from the archived deal and public plays, independent of the projection.
+  const expected=structuredClone(deal.hands);
+  const d=found.record.result.declarer;
+  expected[d].push(...deal.kitty);
+  for(const e of deal.events) {
+    for(const c of e.type==='discard' ? e.cards : e.type==='play' ? [e.card] : []) {
+      const at=expected[e.seat].indexOf(c);assert.notEqual(at,-1);expected[e.seat].splice(at,1);
+    }
+  }
+  assert.ok(!found.record.result.setting.settingHands);
   for(const publicOnly of [false,true]){
     const out=replayProjection(found,{publicOnly,entryId:randomUUID()});
     assert.deepEqual(out.steps.find(s=>s.event.type==='claim').event.line,found.record.result.setting.line);
+    for(const step of out.steps) {
+      if(['claim','result'].includes(step.event.type)) {
+        assert.deepEqual(step.settingHands.map(h=>[...h].sort()),expected.map(h=>[...h].sort()));
+        for(const s of [0,1,2,3,4])assert.ok(practiceReviewMarkup(step,out,false).includes('data-setting-seat="'+s+'"'));
+      } else {
+        assert.ok(!('settingHands' in step));
+      }
+      if(publicOnly){assert.ok(step.hands.every(h=>h===null));assert.equal(step.kitty,null);assert.equal(step.discarded,null);}
+    }
     assert.ok(out.steps.filter(s=>s.event.type==='play').length<50);
   }
 });

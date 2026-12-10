@@ -777,3 +777,15 @@ html:has(.g-practice-review[open]) { overflow: hidden; scrollbar-gutter: auto; }
 @media (prefers-reduced-motion: reduce) {
   .g-screen *, .g-screen *::before, .g-screen *::after { transition: none; }
 }
+
+/* Shown only after a successful claim, inside the corresponding seat. */
+.g-remaining-hand { display:flex; flex-wrap:wrap; gap:2px; justify-content:center; align-self:stretch; max-width:11rem; min-width:0; }
+.g-remaining-card { box-sizing:border-box; flex:none; padding:1px 3px; border-radius:3px; background:#fff9eb; color:#182a24; font:700 .75rem/1.25 system-ui,sans-serif; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.g-remaining-card.red { color:#a92a37; }
+.g-remaining-card.joker { color:#68428c; }
+@media (max-width:600px) {
+  .g-remaining-hand { max-width:6.4rem; gap:1px; }
+  .g-remaining-card { padding:1px 2px; font-size:.64rem; }
+}
+
+.g-setting-count { display:block; font-size:.7rem; line-height:1.1; color:#e7dfc6; }

@@ -172,6 +172,9 @@ function withTableRules(state, view, settingAvailable = false) {
     if (view.choices.canDeclareSetting) view.choices.settingGuaranteed = true;
     view.settingAwaitingFriend = Boolean(state.settingAwaitingFriend);
   }
+  if (state.phase === 'result' && state.result?.setting?.success === true && state.settingHands) {
+    view.settingHands = state.settingHands.map(hand => [...hand]);
+  }
   if (state.result?.setting?.success === false) {
     view.settingPenaltyCards = state.settingOppositionPile.slice();
   }

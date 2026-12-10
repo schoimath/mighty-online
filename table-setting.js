@@ -40,7 +40,9 @@ function finishSetting(state, claimant, success, friendTrick = []) {
 export function resolveSetting(state, seat, verdict) {
   if (!canDeclareSetting(state, seat)) throw new Error('세팅은 1~9번째 트릭에서 선을 잡은 사람이 첫 카드를 내기 전에 선언할 수 있습니다.');
   if (verdict?.success !== true) throw new Error('남은 트릭을 모두 딸 수 있다고 확인된 경우에만 세팅할 수 있습니다.');
-  const hand = [...state.hands[seat]];
+  // Both settlement paths consume the hands. Only publish this snapshot after success.
+  const remainingHands = state.hands.map(h => [...h]);
+  const hand = [...remainingHands[seat]];
   if (!Array.isArray(verdict.line) || verdict.line.length !== hand.length) throw new Error('세팅 카드 순서가 올바르지 않습니다.');
   const line = [];
   for (const move of verdict.line) {
@@ -67,7 +69,7 @@ export function resolveSetting(state, seat, verdict) {
     }
     const attack = s => s===state.declarer || s===simulated.friend;
     if (simulated.playedTricks.some(t=>attack(t.winner)!==attack(seat))) throw new Error('세팅 결과를 확인할 수 없습니다.');
-    Object.assign(state,{scores:simulated.scores,captured:simulated.captured,hands:simulated.hands,
+    Object.assign(state,{settingHands:remainingHands,scores:simulated.scores,captured:simulated.captured,hands:simulated.hands,
       phase:'result',turn:null,friendKnown:true,friend:simulated.friend,result:{...simulated.result,
         ...(state.rules?.doubleMisdeal && state.misdealCount>0 ? {misdealDoubles:state.misdealCount} : {}),
         setting:{success:true,teamSweep:true,claimant:seat,remainingTricks:line.length,remainingPoints,line}}});
@@ -75,6 +77,7 @@ export function resolveSetting(state, seat, verdict) {
   }
   finishSetting(state, seat, true);
   state.result.setting.line = line;
+  state.settingHands = remainingHands;
   return state;
 }
 

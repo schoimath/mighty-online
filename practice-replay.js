@@ -97,7 +97,10 @@ export function practiceReplayStep(record, index, {showAll = false} = {}) {
   // stays face up until the public reveal, just like it did on the live felt.
   const captured = state.captured.map((pile, i) => !all &&
     (i === state.declarer || (state.publicFriendKnown && i === state.friend)) ? null : pile);
+  const confirmed = state.phase === 'result' && (event.type === 'claim' || event.type === 'result') &&
+    record.steps.at(-1).state.result?.setting?.success === true;
   return clone({
+    ...(confirmed ? {settingHands:state.hands} : {}),
     event, phase:state.phase, dealNo:state.dealNo, trickNo:state.trickNo, turn:state.turn,
     seat, hands:state.hands.map((hand, i) => all || i === seat ? hand : null), counts:state.hands.map(h => h.length),
     kitty:dealKnown ? state.kitty : null, discarded:dealKnown ? state.discarded : null,

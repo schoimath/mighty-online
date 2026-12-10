@@ -59,9 +59,11 @@ test('all remaining trump plus Mighty friend wins for every legal partner respon
     assert.deepEqual(analyzeSetting(variant),proof);
     assert.ok(fixedLineWorks(variant,proof.line));
   }
+  const expectedHands=structuredClone(g.hands);
   const earlier=g.playedTricks.length;
   resolveSetting(g,0,proof);
   assert.equal(g.result.setting.teamSweep,true);
+  assert.deepEqual(g.settingHands,expectedHands);
   assert.equal(g.result.points,3);
   assert.ok(g.scores[1]>0);
   assert.equal(g.scores[0]+g.scores[1],3);

@@ -22,6 +22,7 @@ function publicStep(projected,seat) {
   return {...s,seat,event,hands:[null,null,null,null,null],kitty:null,discarded:null,
     friendKnown:s.publicFriendKnown,friend:s.publicFriendKnown?s.friend:null};
 }
+// A completed claim can carry settingHands separately. Raw hands, kitty and burials stay masked.
 // The database selects the seat from the authenticated entry. Neither the
 // browser nor a viewer control can request another hand or an all-hands view.
 export function replayProjection(source,{publicOnly=false,entryId=null}={}) {

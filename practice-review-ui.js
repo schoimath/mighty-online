@@ -1,3 +1,4 @@
+import {settingHandMarkup} from './setting-hands.js';
 import {mighty} from './engine.js';
 import {practiceReplayStep} from './practice-replay.js';
 import {seatPile,handOutcome} from './score-ui.js';
@@ -114,11 +115,11 @@ function reviewSeat(step,record,calls,offset) {
     <span class="g-seat-detail">${esc([status, Number.isInteger(step.counts[seat]) ? step.counts[seat] + '장' : ''].filter(Boolean).join(' · '))}</span></span></div>`;
   // Private role knowledge and a publicly covered pile need not coincide.
   const pile = seatPile(step,seat,{covered:step.captured[seat] === null});
-  return `<div class="g-seat g-seat-${offset}${won ? ' g-trick-winner' : active ? ' g-seat-active' : ''}" data-seat="${seat}" data-seat-role="${role}" role="group" aria-label="${esc(player)} 자리">${panel}${pile}</div>`;
+  return `<div class="g-seat g-seat-${offset}${won ? ' g-trick-winner' : active ? ' g-seat-active' : ''}" data-seat="${seat}" data-seat-role="${role}" role="group" aria-label="${esc(player)} 자리">${panel}${step.event.type === 'claim' || (step.event.type === 'result' && step.result?.setting?.success) ? settingHandMarkup(step.settingHands,seat,step.bid?.suit) : ''}${pile}</div>`;
 }
 
 function settingLine(line) {
-  return '<section class="g-setting-line" aria-label="선언자의 남은 카드 순서"><h2>세팅 선언</h2><ol style="--setting-columns:' + Math.min(5,line.length) + '">' +
+  return '<section class="g-setting-line" aria-label="선언자의 남은 카드 순서"><h2>세팅 성공</h2><small class="g-setting-count">남은 ' + line.length + '트릭 보장</small><ol style="--setting-columns:' + Math.min(5,line.length) + '">' +
     line.map((m,i) => '<li><small>' + (11-line.length+i) + '트릭</small><span class="g-setting-card" role="img" aria-label="' + esc(playText(m)) + '">' + cardFace(m.card) + '</span>' +
       (m.jokerCall || m.suit ? '<small class="g-setting-note">' + esc(m.jokerCall ? '조커콜' : suitInfo[m.suit][1] + ' 요구') + '</small>' : '') + '</li>').join('') +
     '</ol></section>';
