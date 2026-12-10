@@ -29,8 +29,11 @@ try{
     create function auth.jwt() returns jsonb language sql stable as $$select nullif(current_setting('request.jwt.claims',true),'')::jsonb$$;
     create schema cron;create function cron.schedule(text,text,text) returns integer language sql as $$select 1$$;
     create schema vault;create function vault.create_secret(text,text) returns uuid language sql as $$select gen_random_uuid()$$;`);
-  for(const file of (await readdir(migrations)).sort()){
-    if(!file.endsWith('.sql')||file.includes('_chip_clock.sql')||file>'20261210082502_guard_hand_requests.sql')continue;
+  const files=(await readdir(migrations)).sort();
+  const end=Math.max(...['_guard_hand_requests.sql','_hall_actual_weekly_rankings.sql','_hand_chip_caps.sql'].map(suffix=>{const i=files.findIndex(f=>f.endsWith(suffix));assert.ok(i>=0,suffix);return i;}));
+
+  for(const file of files.slice(0,end+1)){
+    if(!file.endsWith('.sql')||file.includes('_chip_clock.sql'))continue;
     try{await db.exec(await readFile(new URL(file,migrations),'utf8'));}catch(e){throw new Error(file+': '+e.message,{cause:e});}
   }
   for(const uid of users)await q("insert into auth.users(id,email,email_confirmed_at) values($1,'example@example.invalid',case when $2 then now() end)",[uid,uid!==pending]);
