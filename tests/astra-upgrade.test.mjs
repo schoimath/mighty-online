@@ -11,7 +11,7 @@ import {advanceDeals,beginOffer} from '../supabase/functions/public-lobby/deals.
 import {createLiveEnv} from '../lab/live-game.js';
 import {runAgent} from '../agent-kit/protocol.js';
 
-const old = 'astra_62_v4_4', updated = 'astra_62_v4_4_1', opus = 'opus_v4_1';
+const old = 'astra_62_v4_4', updated = 'astra_62_v4_4_1', opus = 'opus_v4_3';
 const previous = [old, opus, opus, old, opus], next = [updated, opus, opus, updated, opus];
 
 test('both Astra engines retain their own factory while only the patch is offered for new hands', () => {
@@ -111,7 +111,8 @@ for (const [old,updated,oldLabel,nextLabel] of [
   ['astra_62_v4_1','astra_62_v4_4_1','아스트라 6.2 v4.1','아스트라 6.2 v4.4.1'],
   ['astra_62_v4_3','astra_62_v4_4_1','아스트라 6.2 v4.3','아스트라 6.2 v4.4.1'],
   ['astra_62_v4_4','astra_62_v4_4_1','아스트라 6.2 v4.4','아스트라 6.2 v4.4.1'],
-  ['claude_opus55_v4','opus_v4_1','Claude Opus 5.5 v4','Claude Opus 5.5 v4.1']
+  ['claude_opus55_v4','opus_v4_3','Opus 5.5 v4','Opus-v4.3'],
+  ['opus_v4_1','opus_v4_3','Opus 5.5 v4.1','Opus-v4.3']
 ]) for (const publicRoom of [true,false]) test((publicRoom?'public':'private') +
   ' ranked series pins '+old+' across ten hands and upgrades only at the next series', () => {
   const same = Array(5).fill(old), names = ['jun_92','mori','mellow','JH'];

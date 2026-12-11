@@ -6,7 +6,7 @@ import {chipManifest} from '../chip-play.js';
 import {roomModelOption} from '../model-picker.js';
 import {chipManifestDigest,operateHand} from '../supabase/functions/chip-hand/hand.js';
 
-const astra='astra_62_v4_4_1', opus='opus_v4_1';
+const astra='astra_62_v4_4_1', opus='opus_v4_3';
 const host='00000000-0000-4000-8000-000000000001';
 const models=Array(5).fill(astra);
 function receipt(table,profiles) {

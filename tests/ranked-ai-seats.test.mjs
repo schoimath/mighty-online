@@ -7,7 +7,7 @@ import {chipManifestDigest,operateHand,publicHandReceipt} from '../supabase/func
 import {createGame,getSpectatorView} from '../table-deal.js';
 import {settlements} from '../table-scoring.js';
 
-const astra='astra_62_v4_4_1', opus='opus_v4_1';
+const astra='astra_62_v4_4_1', opus='opus_v4_3';
 const human='00000000-0000-4000-8000-000000000001';
 const guest='00000000-0000-4000-8000-000000000002';
 const models=[astra,opus,astra,opus,astra];

@@ -10,7 +10,8 @@ const db=process.argv[2]==='--native'
 const dir=new URL('../migrations/',import.meta.url),files=await readdir(dir);
 const migration=async n=>db.exec(await readFile(new URL(files.find(f=>f.endsWith('_'+n+'.sql')),dir),'utf8'));
 const val=async(q,p=[])=>(await db.query(q,p)).rows[0].v;
-const a='claude_opus55_v4',b='opus_v4_1',c='astra_62_v4_3',formerAstra='astra_62_v4_1';
+const patch=process.argv.includes('--v43'), original='claude_opus55_v4';
+const a=patch?'opus_v4_1':original,b=patch?'opus_v4_3':'opus_v4_1',c=patch?'astra_62_v4_4_1':'astra_62_v4_3',formerAstra='astra_62_v4_1';
 const uid=()=>val('select pg_temp.series_user() v');
 const table=(u,code)=>val('select pg_temp.series_table($1,$2) v',[u,code]);
 const seats=u=>[u,null,null,null,null],models=(m)=>[c,m,c,m,c];
@@ -56,10 +57,11 @@ try{
   const t=await table(u,'OPUS01'),other=await table(v,'OPUS02'),legacy=await table(w,'OPUS03'),newt=await table(x,'OPUS04');
   // A table opened before either rollout retains both original generations.
   const oldHost=await uid(), oldest=await table(oldHost,'OPUS05');
-  const oldMix=[formerAstra,a,formerAstra,a,formerAstra];
+  const oldMix=[formerAstra,original,formerAstra,original,formerAstra];
   const oldStart=n=>val('select pg_temp.series_start($1,$2,10,$3::uuid[],$4::text[],true) v',[oldest,n,seats(oldHost),oldMix]);
   const beforeAstra=await oldStart(1);await settle(beforeAstra);
   await migration('astra_v43_rollout');
+  if(patch)for(const upgrade of ['opus_v41_rollout','astra_v44_rollout','astra_v441_rollout'])await migration(upgrade);
   // Release the *earlier* Astra migration's table lock. The concurrent
   // client below must observe the Claude migration's lock in isolation.
   await db.exec('commit;begin;set local plpgsql.check_asserts=on');
@@ -68,7 +70,7 @@ try{
   const legacy1=await start(legacy,1,w,a,false);await settle(legacy1);
   const initial=await snapshot(),idmodels=()=>val('select jsonb_object_agg(bot_no,model_id) v from mighty_private.virtual_leaderboard_profiles');
   const oldIds=await idmodels();
-  await migration('opus_v41_rollout');
+  await migration(patch?'opus_v43_rollout':'opus_v41_rollout');
   assert.deepEqual(await snapshot(),initial);
   if(db.connect){
     // The migration transaction is intentionally still open in this fixture.
@@ -83,16 +85,20 @@ try{
   assert.equal(Object.keys(ids).filter(k=>oldIds[k]===a&&ids[k]===b).length,10);
   assert.equal(Object.keys(ids).filter(k=>oldIds[k]===c&&ids[k]===c).length,10);
   assert.equal((await read(active.hand)).state.models[1],a);
-  const fresh=await start(other,1,v,b);assert.equal(fresh.state.opusRosterEpoch,41);
+  const fresh=await start(other,1,v,b);assert.equal(fresh.state.opusRosterEpoch,patch?43:41);
   assert.ok(fresh.rankedBots.slice(1).every((bot,i)=>bot?.model===models(b)[i+1]));
   assert.ok(fresh.rankedBots.slice(1).every(bot=>!active.rankedBots.some(z=>z?.nickname===bot.nickname)));
   await reject(()=>start(newt,1,x,a),/새로고침/);
   await reject(()=>start(newt,1,x,a,false),/새로고침/);
   await reject(()=>start(newt,4,x,a),/새로고침/);
   assert.equal(await val('select count(*)::int v from mighty_private.ranked_ai_series where room_id=$1',[newt]),0);
+  if(patch){
+    await reject(()=>start(newt,1,x,original),/새로고침/);
+    await reject(()=>val('select pg_temp.series_start($1,1,10,$2::uuid[],$3::text[],true) v',[newt,seats(x),[a,b,c,b,c]]),/새로고침/);
+  }
   const beforeActive=(await read(active.hand)).seatBalances[1];
   await settle(active,[beforeActive,-beforeActive,0,0,0]);
-  const keep=await start(t,3,u,a,false);assert.equal(keep.state.opusRosterEpoch,4);
+  const keep=await start(t,3,u,a,false);assert.equal(keep.state.opusRosterEpoch,patch?41:4);
   assert.notEqual(keep.rankedBots[1].nickname,active.rankedBots[1].nickname);
   assert.equal(keep.rankedBots[1].model,a);
   assert.deepEqual(keep.rankedBots.slice(2),active.rankedBots.slice(2));
@@ -101,15 +107,15 @@ try{
   const changedSeats=[u,guest,null,null,null];
   const human=await start(t,4,u,a,true,changedSeats);assert.equal(human.rankedBots[1],null);
   assert.deepEqual(human.rankedBots.slice(2),keep.rankedBots.slice(2));await settle(human);
-  await reject(()=>start(t,5,u,b),/클로드 v4 모델/);
+  await reject(()=>start(t,5,u,b),patch?/Opus v4\.1 모델/:/클로드 v4 모델/);
   const rep=await start(t,5,u,a);assert.equal(rep.rankedBots[1].model,a);
   assert.deepEqual(rep.rankedBots.slice(2),keep.rankedBots.slice(2));await settle(rep);
-  const joined=await start(legacy,2,w,a,false);assert.equal(joined.state.opusRosterEpoch,4);
+  const joined=await start(legacy,2,w,a,false);assert.equal(joined.state.opusRosterEpoch,patch?41:4);
   assert.ok(joined.rankedBots.slice(1).every((bot,i)=>bot?.model===models(a)[i+1]));await settle(joined);
   const oldNext=await oldStart(2);
   assert.equal(oldNext.state.astraRosterEpoch,41);assert.equal(oldNext.state.opusRosterEpoch,4);
   assert.deepEqual(oldNext.rankedBots,beforeAstra.rankedBots);await settle(oldNext);
-  assert.equal(fresh.state.astraRosterEpoch,43);assert.equal(keep.state.astraRosterEpoch,43);
+  assert.equal(fresh.state.astraRosterEpoch,patch?441:43);assert.equal(keep.state.astraRosterEpoch,patch?441:43);
   await settle(fresh);
   await reject(()=>start(other,2,v,a),/새로고침|모델/);
   const retry=await val('select public.chips_start_hand($1,$2,$3,$4::jsonb,$5::jsonb) v',

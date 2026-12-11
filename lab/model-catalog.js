@@ -1,5 +1,5 @@
 // Build-time metadata keeps model weights out of browsers that never run an AI.
-import metadata from '../agent-kit/model-metadata.js?v=1.2.20261211095145';
+import metadata from '../agent-kit/model-metadata.js?v=1.2.20261211115226';
 
 // Existing hand manifests keep the model that was assigned at the deal.
 const knownModels = [
@@ -10,13 +10,14 @@ export const MODEL_CATALOG = [];
 // Retain the original factory for signed hands. Upgrade only when choosing
 // a lineup for a new hand, before any participant approves its manifest.
 const currentAstra = 'astra_62_v4_4_1';
-const currentOpus = 'opus_v4_1';
+const currentOpus = 'opus_v4_3';
+const retiredOpus = new Set(['claude_opus55_v4','opus_v4_1']);
 const retiredAstra = new Set(['astra_62_v4','astra_62_v4_1','astra_62_v4_3','astra_62_v4_4']);
 export const modelForNewHand = id => retiredAstra.has(id) ? currentAstra :
-  id === 'claude_opus55_v4' ? currentOpus : id;
+  retiredOpus.has(id) ? currentOpus : id;
 for (const {id, label, description} of metadata) {
   if (knownModels.some(model => model.id === id)) throw new Error('중복된 AI 모델 ID: ' + id);
-  const model = {id, label:id === currentOpus ? 'Claude Opus 5.5 v4.1' : label, description};
+  const model = {id, label:id === 'opus_v4_1' ? 'Opus 5.5 v4.1' : label.replace(/^Claude\s+/i,''), description};
   knownModels.push(model);
   if (id !== 'heuristic' && modelForNewHand(id) === id) MODEL_CATALOG.push(model);
 }
