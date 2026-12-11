@@ -1,7 +1,32 @@
-import {DEFAULT_TABLE_RULES as DEFAULT_RULES} from '../table-deal.js';
+import {DEFAULT_TABLE_RULES as DEFAULT_RULES, validateTableRules} from '../table-deal.js';
+import {DECK, sortHand} from '../engine.js';
 import {applyAction, createGame, eligibleMisdealPoints, getTableBotObservation} from '../table-deal.js';
-import {roundScoringVersion, settlements} from '../table-scoring.js';
+import {TABLE_SCORING_VERSION, roundScoringVersion, settlements} from '../table-scoring.js';
 import {rngFor} from './game.js';
+
+export function validateSimulationRules(rules) {
+  if (rules?.scoringVersion !== undefined && rules.scoringVersion !== TABLE_SCORING_VERSION) {
+    throw new Error('정산 버전을 확인하세요. 이 시뮬레이터는 ' + TABLE_SCORING_VERSION + '을 사용합니다.');
+  }
+  return validateTableRules(rules);
+}
+
+function fixedOpening(board, firstSeat, rules) {
+  if (!Array.isArray(board?.hands) || board.hands.length !== 5 ||
+      !Array.from(board.hands).every(hand => Array.isArray(hand) && hand.length === 10) ||
+      !Array.isArray(board.kitty) || board.kitty.length !== 3) {
+    throw new Error('고정 배패에는 10장씩 다섯 손패와 바닥패 3장이 필요합니다.');
+  }
+  const cards = [...board.hands.flat(), ...board.kitty];
+  if (cards.length !== DECK.length || new Set(cards).size !== DECK.length || !cards.every(card => DECK.includes(card))) {
+    throw new Error('고정 배패에는 조커를 포함한 서로 다른 카드 53장이 필요합니다.');
+  }
+  // Keep the seeded shuffle stream untouched for any later redeal.
+  const state = createGame({firstSeat, rules, random:() => 0});
+  state.hands = board.hands.map(hand => sortHand([...hand]));
+  state.kitty = [...board.kitty];
+  return state;
+}
 
 export function liveOutcomes(state) {
   if (!state.result) throw new Error('Terminal returns require a finished game.');
@@ -51,7 +76,7 @@ export function legalActionsFromObservation(view) {
   }
 }
 
-export function createLiveEnv({seed, firstSeat = 0, rules = DEFAULT_RULES, maxRedeals = 100}) {
+export function createLiveEnv({seed, firstSeat = 0, rules = DEFAULT_RULES, maxRedeals = 100, board}) {
   let state, random;
   // G handles the table's opening-hand choice before calling S. Only the
   // current bidder can request a redraw. Only 20 no trump preempts challengers.
@@ -65,8 +90,9 @@ export function createLiveEnv({seed, firstSeat = 0, rules = DEFAULT_RULES, maxRe
     seed = options.seed ?? seed;
     firstSeat = options.firstSeat ?? firstSeat;
     rules = options.rules ?? rules;
+    if (Object.hasOwn(options, 'board')) board = options.board;
     random = rngFor(seed);
-    state = createGame({random, firstSeat, rules});
+    state = board === undefined ? createGame({random, firstSeat, rules}) : fixedOpening(board, firstSeat, rules);
     advanceToPolicyTurn();
   }
   reset();
@@ -90,14 +116,14 @@ export function createLiveEnv({seed, firstSeat = 0, rules = DEFAULT_RULES, maxRe
 }
 
 export function playLiveEpisode({seed, firstSeat = 0, policies, policySeeds, rules = DEFAULT_RULES,
-  maxRedeals = 100, record = false}) {
+  maxRedeals = 100, record = false, board}) {
   if (policies?.length !== 5 || !Array.from(policies).every(p => typeof p === 'function')) {
     throw new Error('Provide five episode-local seat policies.');
   }
   const seeds = policySeeds ?? policies.map((_, i) => (seed ^ Math.imul(i + 1, 0x9e3779b9)) >>> 0);
   if (seeds.length !== 5) throw new Error('Five policy seeds required.');
   const random = seeds.map(rngFor);
-  const env = createLiveEnv({seed, firstSeat, rules, maxRedeals});
+  const env = createLiveEnv({seed, firstSeat, rules, maxRedeals, board});
   const log = [];
   let actions = 0;
   while (!env.done) {

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f7f2">
+  <meta name="description" content="마이티 온라인용 v2 AI 모델과 개발 키트를 내려받고, 내 모델로 다섯 자리에서 대국하는 방법을 확인하세요.">
+  <title>마이티 AI 개발 키트 v2 · Mighty Club</title>
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="./guide.css">
+</head>
+<body>
+  <header class="site-header"><div class="header-inner">
+    <a class="brand" href="../" aria-label="마이티 클럽 로비"><span class="brand-mark" aria-hidden="true">♠</span><span>Mighty Club</span></a>
+    <a class="release-home" href="../">게임 로비로</a>
+  </div></header>
+  <main class="kit-guide">
+    <h1>마이티 AI 개발 키트 v2</h1>
+    <p>5인 마이티에서 공약과 카드 플레이를 결정하는 AI를 만들어 보세요. 개발 키트에는 바로 실행할 수 있는 예제 모델과 대국 시뮬레이터가 들어 있습니다.</p>
+    <div class="kit-downloads">
+      <a class="primary-button" href="./mighty-ai-kit-v2.zip" download>개발 키트 받기 <small>ZIP</small></a>
+      <a class="plain-button" href="./starter-v2.mjs" download>예제 모델 받기 <small>.mjs</small></a>
+    </div>
+    <p class="kit-model">실제 대국에 쓰이는 모델도 살펴볼 수 있습니다. <a href="../agent-kit/models/astra-v4.4.1.mjs" download>아스트라 v4.4.1 받기</a></p>
+
+    <section aria-labelledby="start">
+      <h2 id="start">내 컴퓨터에서 첫 대국</h2>
+      <p>Node.js 22 이상에서 ZIP을 풀고 <code>starter-v2.mjs</code>가 있는 폴더를 여세요. 아래 두 명령은 예제 모델을 다섯 자리에서 검사한 뒤, 같은 모델끼리 10판을 진행합니다.</p>
+      <pre><code>node agent-kit/check.mjs ./starter-v2.mjs 3 42
+node agent-kit/match.mjs --self-play ./starter-v2.mjs 10 42</code></pre>
+      <p>내 모델을 만들 때는 예제 파일을 복사해 고유한 <code>id</code>, 표시 이름 <code>label</code>, 설명 <code>description</code>을 정하고, 아래 두 함수를 수정하세요. 위 명령의 파일 이름도 함께 바꾸면 됩니다.</p>
+    </section>
+
+    <section aria-labelledby="model">
+      <h2 id="model">모델이 결정하는 두 가지</h2>
+      <p><code>R</code>에는 이번 판의 규칙이, <code>observations</code>에는 자기 손패와 공개된 기록, 지금 고를 수 있는 행동이 들어옵니다. 바닥에서 들어온 세 장과 묻은 패는 주공에게만 보입니다.</p>
+      <dl>
+        <dt><code>selectContractAction(R, observations, situation)</code></dt>
+        <dd>입찰·패스, 세 장 묻기와 최종 공약, 프렌드 지정을 결정합니다. <a href="https://github.com/schoimath/mighty-online/blob/main/agent-kit/S-POLICY.md">공약 함수 규격</a></dd>
+        <dt><code>pickCardToPlay(R, observations)</code></dt>
+        <dd>낼 카드 한 장을 고릅니다. <code>choices.plays</code>에서 항목 전체를 반환하면 조커의 지정 무늬와 조커콜 선언도 전달됩니다. <a href="https://github.com/schoimath/mighty-online/blob/main/agent-kit/P-POLICY.md">카드 함수 규격</a></dd>
+      </dl>
+    </section>
+
+    <section aria-labelledby="compare">
+      <h2 id="compare">같은 패로 성능 비교하기</h2>
+      <p>아래 명령은 같은 배패와 자리에서 내 모델과 기준 모델을 번갈아 투입합니다. 결과의 <code>meanChipDifference</code>는 한 자리당 평균 칩 차이입니다.</p>
+      <pre><code>node agent-kit/benchmark.mjs ./starter-v2.mjs agent-kit/fixtures/match.json</code></pre>
+      <p><a href="https://github.com/schoimath/mighty-online/blob/main/agent-kit/G-SIMULATOR.md">시뮬레이터 사용법</a> · <a href="https://github.com/schoimath/mighty-online/blob/main/agent-kit/MODEL-GUIDE.md">모델 파일 규격</a></p>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,5 +1,5 @@
 // Build-time metadata keeps model weights out of browsers that never run an AI.
-import metadata from '../agent-kit/model-metadata.js?v=1.2.20261211115226';
+import metadata from '../agent-kit/model-metadata.js?v=1.2.20261211211518';
 
 // Existing hand manifests keep the model that was assigned at the deal.
 const knownModels = [

@@ -1,0 +1,21 @@
+.kit-guide {
+  width: min(46rem, calc(100% - 2rem));
+  margin: clamp(2rem, 6vw, 4.5rem) auto;
+  line-height: 1.7;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.kit-guide h1, .kit-guide h2 { line-height: 1.24; letter-spacing: -.045em; }
+.kit-guide h1 { margin: 0; font-size: clamp(1.9rem, 5vw, 2.7rem); }
+.kit-guide h2 { margin: 0; font-size: 1.45rem; }
+.kit-guide p, .kit-guide dl { margin: .75rem 0; }
+.kit-guide a { color: var(--green); text-underline-offset: .18em; }
+.kit-guide section { border-top: 1px solid var(--line); padding-top: 1.65rem; margin-top: 2rem; }
+.kit-downloads { display: flex; flex-wrap: wrap; gap: .65rem; margin: 1.3rem 0 .75rem; }
+.kit-downloads a { display: inline-flex; gap: .65rem; align-items: center; text-decoration: none; }
+.kit-downloads a.primary-button { color: white; }
+.kit-downloads small { font-size: .8em; }
+.kit-model { font-size: .95rem; }
+.kit-guide pre { overflow-x: auto; padding: .9rem 1rem; border-radius: 8px; background: #e9eee6; line-height: 1.65; }
+.kit-guide dt { font-weight: bold; margin-top: 1rem; }
+.kit-guide dd { margin: .15rem 0 0; }

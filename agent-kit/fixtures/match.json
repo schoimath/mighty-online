@@ -1,0 +1,22 @@
+{
+  "models": ["../starter-v2.js", "../cooperative.js", "../starter.js", "../cooperative.js", "../starter-v2.js"],
+  "rules": {"minBid": 14, "allowFirstFriend": true, "allowFirstJokerCall": false, "allowLastJoker": false},
+  "games": [
+    {
+      "id": "opening-01",
+      "seed": 411,
+      "firstSeat": 2,
+      "board": {
+        "hands": [
+          ["SK","SQ","HK","HJ","H10","H5","D2","CK","C6","JK"],
+          ["S8","S3","HA","H2","DA","DK","CJ","C9","C8","C2"],
+          ["S2","H6","H4","H3","DJ","D10","D5","D3","C10","C5"],
+          ["SA","S9","S6","S4","H7","DQ","D8","D6","CQ","C3"],
+          ["S10","S7","HQ","H8","D9","D7","D4","CA","C7","C4"]
+        ],
+        "kitty": ["SJ","H9","S5"]
+      }
+    },
+    {"id": "seeded-02", "seed": 412, "firstSeat": 3}
+  ]
+}

@@ -2,7 +2,7 @@
 
 친구들과 방 코드를 나누고 브라우저에서 즐기는 5인 마이티입니다. [게임 열기](https://schoimath.github.io/mighty-online/)
 
-외부 AI를 개발하려면 [마이티 AI 개발 키트](agent-kit/README.md)에서 모델 예제, 로컬 연습, Python 학습 환경과 온라인 등록 방법을 확인하세요.
+외부 AI를 개발하려면 [마이티 AI 개발 키트 v2](https://schoimath.github.io/mighty-online/ai-kit/)에서 예제 모델과 시뮬레이터를 받으세요. [모델 파일 규격](agent-kit/MODEL-GUIDE.md)에 공약·카드 플레이 함수와 제출 형식이 있습니다.
 
 ## 플레이
 

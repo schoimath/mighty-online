@@ -36,10 +36,11 @@ createServer(async (req, res) => {
       }
       if (path === '/account-config.js') return res.writeHead(200, js).end("export const accountConfig = {url:'', publishableKey:''};");
     }
-    const file = resolve(root, '.' + (path === '/' ? '/index.html' : path));
-    if (!file.startsWith(root + sep) || !mime[extname(file)] || path.split('/').some(part => part.startsWith('.'))) throw new Error();
+    const file = resolve(root, '.' + (path.endsWith('/') ? path + 'index.html' : path));
+    const contentType = path === '/ai-kit/mighty-ai-kit-v2.zip' ? 'application/zip' : mime[extname(file)];
+    if (!file.startsWith(root + sep) || !contentType || path.split('/').some(part => part.startsWith('.'))) throw new Error();
     const data = await readFile(file);
-    res.writeHead(200, {'Content-Type':mime[extname(file)], 'Cache-Control':'no-store'}).end(data);
+    res.writeHead(200, {'Content-Type':contentType, 'Cache-Control':'no-store'}).end(data);
   } catch {
     res.writeHead(404).end('Not found');
   }
