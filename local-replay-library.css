@@ -80,6 +80,4 @@
   .replay-library-row { column-gap:.3rem; }
   .replay-library-row .plain-button,.replay-library-row .replay-library-delete { padding:.43rem .5rem; }
 }
-
-.vault-score-stack { display:inline-grid; gap:.06rem; }
-.vault-base-chips { color:var(--muted); font-size:.76rem; font-weight:400; font-variant-numeric:tabular-nums; }
+.replay-vault .replay-library-details > span { white-space:nowrap; }

@@ -5,7 +5,7 @@ import {withdrawalHandler} from '../supabase/functions/account-withdrawal/handle
 const url='https://local.invalid', publicKey='sb_publishable_test', serviceKey='sb_secret_test';
 const id='00000000-0000-4000-8000-000000000001', other='00000000-0000-4000-8000-000000000002';
 const user={id,email:'member@example.invalid',email_confirmed_at:'2026-12-01T00:00:00Z'};
-const input={confirm:true,password:' exact sample ! '};
+const input={confirm:'hall-name-v1',password:' exact sample ! '};
 const json=(v,status=200)=>new Response(JSON.stringify(v),{status});
 const request=(v=input,opts={})=>new Request(url+'/functions/v1/account-withdrawal',{
   method:'POST',headers:{authorization:'Bearer original','content-type':'application/json'},body:JSON.stringify(v),...opts});
@@ -56,6 +56,7 @@ test('malformed or unsigned requests cannot trigger password verification or a d
   assert.deepEqual(await code(s,request(input,{headers:{authorization:'Bearer original','content-type':'text/plain'}})),[400,'invalid']);
   assert.deepEqual(await code(s,request(input,{headers:{'content-type':'application/json'}})),[401,'login_required']);
   for(const method of ['GET','OPTIONS'])assert.equal((await s.handler(new Request(url,{method}))).status,method==='GET'?405:204);
+  assert.deepEqual(await code(s,request({...input,confirm:true})),[409,'notice_changed']);
   assert.deepEqual(s.stages(),[]);
 });
 test('an expired token, unverified account, missing database protections or a wrong password cannot delete',async()=>{

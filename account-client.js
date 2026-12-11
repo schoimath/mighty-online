@@ -404,7 +404,7 @@ export class AccountClient {
     return this.refreshWallet();
   }
   async withdrawAccount(owner,password,confirmed) {
-    if(confirmed!==true || typeof password!=='string' || !password)throw new Error('현재 비밀번호와 탈퇴 동의를 확인해 주세요.');
+    if(confirmed!=='hall-name-v1' || typeof password!=='string' || !password)throw new Error('현재 비밀번호와 탈퇴 동의를 확인해 주세요.');
     if(this.#withdrawing.has(owner))throw new Error('이미 회원 탈퇴를 처리하고 있습니다.');
     this.#withdrawing.add(owner);
     try { await this.#withdraw(owner,password,this.#identityVersion); }
@@ -423,12 +423,12 @@ export class AccountClient {
       res=await this.#fetch(this.url+'/functions/v1/account-withdrawal',{
         method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000),
         headers:{apikey:this.publishableKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
-        body:JSON.stringify({password,confirm:true})
+        body:JSON.stringify({password,confirm:'hall-name-v1'})
       });
       data=await res.json();
     } catch {throw new Error(unknown);}
     if(!res.ok || data?.ok!==true) {
-      const messages={invalid_password:'현재 비밀번호가 맞지 않습니다.',login_required:'다시 로그인한 뒤 탈퇴해 주세요.',
+      const messages={notice_changed:'새로고침한 뒤 변경된 탈퇴 안내를 확인해 주세요.',invalid_password:'현재 비밀번호가 맞지 않습니다.',login_required:'다시 로그인한 뒤 탈퇴해 주세요.',
         active_hand:'참가한 대국이 아직 정산되지 않았습니다. 정산이 끝난 뒤 다시 시도해 주세요.',
         account_changed:'로그인 정보가 바뀌었습니다. 내 계정에서 다시 확인해 주세요.',
         rate_limited:'요청이 많습니다. 잠시 후 다시 시도해 주세요.'};

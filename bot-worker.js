@@ -1,4 +1,4 @@
-import {createTableRunner, DEFAULT_MODEL} from './lab/table-agents.js?v=1.2.20261210210428';
+import {createTableRunner, DEFAULT_MODEL} from './lab/table-agents.js?v=1.2.20261211095145';
 
 const decide = createTableRunner();
 self.onmessage = ({data}) => {

@@ -28,16 +28,16 @@ test('deletion requires confirmation and a nonempty password, and cannot target 
   for(const args of [['first','secret',false],['first','',true],['second','secret',true]])
     await assert.rejects(f.client.withdrawAccount(...args));
   f.auth.getSession=async()=>ok({session:session('other')});
-  await assert.rejects(f.client.withdrawAccount('first','secret',true),/로그인/);
+  await assert.rejects(f.client.withdrawAccount('first','secret','hall-name-v1'),/로그인/);
   assert.equal(f.calls.length,0);assert.equal(f.client.state.user.id,'first');
 });
 test('successful departure authenticates only the original session and clears the member and wallet',async()=>{
   const f=await fixture();
-  await f.client.withdrawAccount('first',' current secret ',true);
+  await f.client.withdrawAccount('first',' current secret ','hall-name-v1');
   const [{url,opts}]=f.calls;
   assert.equal(url,config.url+'/functions/v1/account-withdrawal');
   assert.equal(opts.headers.Authorization,'Bearer token-first');assert.equal(opts.headers.apikey,'public');
-  assert.deepEqual(JSON.parse(opts.body),{password:' current secret ',confirm:true});
+  assert.deepEqual(JSON.parse(opts.body),{password:' current secret ',confirm:'hall-name-v1'});
   assert.equal(opts.redirect,'error');assert.equal(opts.cache,'no-store');
   assert.deepEqual(f.cleared,['first']);assert.equal(f.client.state.user,null);
   assert.equal(f.client.state.balance,null);assert.equal(f.client.state.chipRank,null);
@@ -46,17 +46,17 @@ test('successful departure authenticates only the original session and clears th
 test('retries and failures do not remove the account or disclose backend errors',async()=>{
   for(const code of ['invalid_password','active_hand','rate_limited','unavailable','login_required','toString']){
     const f=await fixture(()=>res({code,error:'internal@example.invalid'},403));
-    await assert.rejects(f.client.withdrawAccount('first','x',true),e=>e instanceof Error&&!e.message.includes('@'));
+    await assert.rejects(f.client.withdrawAccount('first','x','hall-name-v1'),e=>e instanceof Error&&!e.message.includes('@'));
     assert.equal(f.client.state.user.id,'first');assert.equal(f.client.state.balance,157);assert.deepEqual(f.cleared,[]);
   }
   const f=await fixture(()=>res({ok:false}));
-  await assert.rejects(f.client.withdrawAccount('first','x',true),/결과를 확인/);
+  await assert.rejects(f.client.withdrawAccount('first','x','hall-name-v1'),/결과를 확인/);
   assert.deepEqual(f.cleared,[]);
 });
 test('a different member signing in during withdrawal stays signed in',async()=>{
   const sent=pause(),response=pause(), f=await fixture(()=>{sent.resolve();return response.promise;});
-  const retiring=f.client.withdrawAccount('first','x',true);await sent.promise;
-  await assert.rejects(f.client.withdrawAccount('first','x',true),/이미/);
+  const retiring=f.client.withdrawAccount('first','x','hall-name-v1');await sent.promise;
+  await assert.rejects(f.client.withdrawAccount('first','x','hall-name-v1'),/이미/);
   f.switchTo('second');response.resolve(res({ok:true}));await retiring;
   assert.equal(f.calls.length,1);assert.deepEqual(f.cleared,['first']);
   assert.equal(f.client.state.user.id,'second');assert.equal(f.session.user.id,'second');
@@ -81,7 +81,7 @@ test('a fresh client using the bundled Auth SDK cannot restore a withdrawn accou
   const cfg={url:'https://sdk.example.invalid',publishableKey:'test-key'};
   const account=new AccountClient(cfg,{fetcher});await account.ready;
   assert.equal(account.state.user?.id,user.id);
-  await account.withdrawAccount(user.id,'x',true);
+  await account.withdrawAccount(user.id,'x','hall-name-v1');
   assert.equal(storage.has(key),false);
   const fresh=new AccountClient(cfg,{fetcher});await fresh.ready;
   assert.equal(fresh.state.user,null);assert.equal(await fresh.accessToken(),null);

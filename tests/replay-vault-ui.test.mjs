@@ -128,8 +128,15 @@ test('the result scene uses the real personal settlement and never puts it on a 
 
 test('hall reference chips remove only recorded misdeal doubles, never divide the transferred chips',()=>{
   for(const [score,misdealDoubles,settledScore,label] of [
-    ['128',2,'1','딜미스 제외 +32칩'],['128',0,'1','딜미스 제외 +128칩'],
-    ['9007199254740996',2,'1','딜미스 제외 +2,251,799,813,685,249칩'],
+    ['128',2,'1','+32칩'],['128',0,'1','+128칩'],
+    ['9007199254740996',2,'1','+2,251,799,813,685,249칩'],
     ['126',2,'1',''],['128',undefined,'1',''],['128',-1,'1','']
   ])assert.equal(hallBaseChipLabel({score,misdealDoubles,settledScore}),label);
+});
+
+test('public hall details keep the chip amount next to the government points as a single label',()=>{
+  const row={points:20,run:true,humanCount:2,score:'352',misdealDoubles:2};
+  assert.deepEqual(vaultDetails(row,{personal:false}),['런','여당 20점 · +88칩','사람 2 · AI 3']);
+  assert.deepEqual(vaultDetails(row),['런','여당 20점','사람 2 · AI 3']);
+  assert.equal(vaultDetails({...row,misdealDoubles:undefined},{personal:false})[1],'여당 20점');
 });

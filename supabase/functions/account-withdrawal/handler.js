@@ -3,6 +3,7 @@ const headers={'content-type':'application/json; charset=utf-8','cache-control':
   'access-control-allow-origin':'*','access-control-allow-methods':'POST, OPTIONS',
   'access-control-allow-headers':'authorization, apikey, content-type, x-client-info'};
 const errors={
+  notice_changed:[409,'새로고침한 뒤 변경된 탈퇴 안내를 확인해 주세요.'],
   invalid:[400,'탈퇴 확인과 현재 비밀번호를 입력해 주세요.'],
   login_required:[401,'로그인 상태를 확인한 뒤 다시 시도해 주세요.'],
   invalid_password:[403,'현재 비밀번호가 맞지 않습니다.'],
@@ -42,8 +43,11 @@ async function readConfirmation(request) {
     }
   }finally{reader.releaseLock();}
   const v=JSON.parse(text+decoder.decode());
-  if(v&&Object.keys(v).every(k=>k==='password'||k==='confirm')&&v.confirm===true&&
-      typeof v.password==='string'&&v.password.length>0&&v.password.length<=4096)return v.password;
+  if(v&&Object.keys(v).every(k=>k==='password'||k==='confirm')&&
+      typeof v.password==='string'&&v.password.length>0&&v.password.length<=4096){
+    if(v.confirm===true)return null; // An older screen did not disclose retained Hall names.
+    if(v.confirm==='hall-name-v1')return v.password;
+  }
 }
 
 export function withdrawalHandler({url,publicKey,serviceKey,send=fetch}) {
@@ -58,6 +62,7 @@ export function withdrawalHandler({url,publicKey,serviceKey,send=fetch}) {
     let password;
     try{password=await readConfirmation(request);}catch{}
     if(password===undefined)return fail('invalid');
+    if(password===null)return fail('notice_changed');
     let proofToken=null,deleted=false;
     try{
       const current=await call('/auth/v1/user',{headers:{apikey:publicKey,authorization:bearer}});

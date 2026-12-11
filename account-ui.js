@@ -76,9 +76,9 @@ export function setupAccountUI(client, {onChange,onWithdrawn} = {}) {
         '<ul class="withdraw-notice"><li>로그인, 남은 칩, 내 최고 5판과 계정 보관함은 복구할 수 없습니다.</li>'+
         '<li>내 게시글·댓글 내용과 비공개 문의는 삭제됩니다. 다른 사람이 쓴 답글은 남습니다.</li>'+
         '<li>진행 중인 판은 AI가 이어서 정산합니다. 대국과 칩 정산 기록은 유지됩니다.</li>'+
-        '<li>다른 기기에 저장한 복사본은 남을 수 있습니다.</li></ul>'+
+        '<li>명예의 전당에 오른 판의 순위와 대국 당시 별명은 남습니다. 별명 옆에 (탈퇴한 플레이어)가 표시됩니다.</li><li>다른 기기에 저장한 복사본은 남을 수 있습니다.</li></ul>'+
         '<form id="account-form">'+passField('현재 비밀번호',false)+
-        '<label class="withdraw-agree"><input type="checkbox" name="confirm" required> 계정과 칩을 복구할 수 없음을 확인했습니다.</label>'+
+        '<label class="withdraw-agree"><input type="checkbox" name="confirm" value="hall-name-v1" required> 계정·칩 삭제와 명예의 전당 별명 표시에 동의합니다.</label>'+
         '<div class="withdraw-choices"><button type="button" class="plain-button" data-account="account">계정 유지</button>'+
         '<button type="submit" class="plain-button withdraw-submit">영구 탈퇴</button></div></form>';
       body.querySelector('[data-withdraw-owner]').textContent=state.user.email;
@@ -173,7 +173,7 @@ export function setupAccountUI(client, {onChange,onWithdrawn} = {}) {
         case 'withdraw': {
           const owner=withdrawOwner;
           if(!owner || owner.id!==client.state.user?.id)throw new Error('내 계정을 다시 확인해 주세요.');
-          const agreed=values.get('confirm')==='on';
+          const agreed=values.get('confirm');
           e.target.querySelector('[name=password]').value='';
           note('회원 탈퇴를 처리하고 있습니다…');
           await client.withdrawAccount(owner.id,password,agreed);

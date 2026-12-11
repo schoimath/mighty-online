@@ -15,7 +15,7 @@ export function hallBaseChipLabel(row) {
   const factor=1n << BigInt(n);
   if(score%factor!==0n)return '';
   const base=score/factor;
-  return '딜미스 제외 '+(base>0n?'+':'')+base.toLocaleString('ko-KR')+'칩';
+  return (base>0n?'+':'')+base.toLocaleString('ko-KR')+'칩';
 }
 export function publicPlayerLabel(n) {return typeof n==='string' && n.trim()?n.trim().slice(0,32):'플레이어';}
 export function hallWinners({winners,winnerIsAi,winnerIsTopScorer}) {
@@ -31,10 +31,12 @@ function btn(cls,label,onClick) {
   const n=el('button',cls,label);n.type='button';n.onclick=onClick;return n;
 }
 export function vaultDetails(row,{personal=true}={}) {
+  const points=Number.isInteger(row.points)?'여당 '+row.points+'점':'';
+  const chips=personal?'':hallBaseChipLabel(row);
   return [
     personal?roles[row.role]:null,suits[row.suit] && Number.isInteger(row.target) ? suits[row.suit]+' '+row.target+' 공약':null,
     row.noFriend?'노프':null,row.run?'런':row.backrun?'빽런':null,
-    Number.isInteger(row.points)?'여당 '+row.points+'점':null,
+    [points,chips].filter(Boolean).join(' · '),
     Number.isInteger(row.humanCount)?'사람 '+row.humanCount+' · AI '+(5-row.humanCount):null
   ].filter(Boolean);
 }
@@ -68,12 +70,8 @@ export function openReplayVault({vault,getOwner,onReview,onLogin,start='hall'}) 
       const row=el('li','vault-row'),info=el('div','replay-library-info'),head=el('div','replay-library-row-head');
       if(tab!=='bookmarks')head.append(el('span','vault-place',(r.place??(i+1))+'위'));
       const shown=r.score;
-      const score=el('strong',integer(shown)<0n?'replay-lost':'replay-won','실제 득점 '+scoreLabel(shown));
-      const detail=publicTab(tab)?hallBaseChipLabel(r):'';
-      if(detail){
-        const stack=el('span','vault-score-stack');
-        stack.append(score,el('small','vault-base-chips',detail));head.append(stack);
-      }else head.append(score);
+      const score=el('strong',integer(shown)<0n?'replay-lost':'replay-won',scoreLabel(shown));
+      head.append(score);
       const stamp=new Date(r.finishedAt);
       if(Number.isFinite(stamp.getTime())){const tm=el('time',null,date.format(stamp));tm.dateTime=stamp.toISOString();head.append(tm);}
       info.append(head);

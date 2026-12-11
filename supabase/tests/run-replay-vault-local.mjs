@@ -360,4 +360,71 @@ try{
     await assert.rejects(()=>call('hall-weekly',null,null,null,0,role),e=>e.code==='42501');
   }
   console.log('PASS multiplied historical/weekly scores, KST Monday boundary, weekly-only masked replays, ties, evictions, personal bookmarks and capped chip amounts');
+
+  {
+  // Only already-public hands seed the two leaderboards. Historical names can
+  // differ from the current account nickname; compare published ranks/points.
+  const periods=['hall','hall-weekly'];
+  const boardIds=async op=>(await call(op)).rows.map(r=>[r.entryId,r.place,r.score]);
+  const previousBoards=await Promise.all(periods.map(boardIds));
+  await migration('materialized_hall_top_ten');
+  assert.deepEqual(await Promise.all(periods.map(boardIds)),previousBoards);
+  const per=async()=>one("select max(n)::int v from (select count(*) n from mighty_private.hall_ranked_hands group by period) x");
+  const current=async()=>one("select count(*)::int v from mighty_private.hall_ranked_hands");
+  assert.equal(await per(),10);
+  const total=await current();
+  await finish(owner,1,{bookedAt:boundary});
+  assert.equal(await current(),total);assert.deepEqual(await Promise.all(periods.map(boardIds)),previousBoards);
+  const fresh=uuid();await db.query("insert into auth.users(id,email,email_confirmed_at,raw_user_meta_data) values($1,'proof@example.invalid',now(),$2)",[fresh,JSON.stringify({nickname:'현재이름'})]);
+  const at=new Date(monday+60000).toISOString();
+  const newHand=await finish(fresh,13000,{exponent:2,bookedAt:at,names:['대국별명','AI 두','AI 셋','AI 넷','AI 다섯']});
+  const newId=await publicId(newHand);
+  for(const op of periods){
+    const rows=(await call(op)).rows;assert.equal(rows.length,10);assert.equal(rows[0].entryId,newId);
+    assert.equal(rows[0].score,'52000');assert.equal(rows[0].misdealDoubles,2);
+    assert.deepEqual(rows[0].winners,['대국별명']);assert.deepEqual(rows[0].winnerIsTopScorer,[true]);
+  }
+  const beforeDelete=await Promise.all(periods.map(boardIds));
+  assert.equal((await call('public-replay',null,null,newId)).winnerNames[0],'대국별명');
+  await db.query('update auth.users set deleted_at=now() where id=$1',[fresh]);
+  assert.deepEqual(await Promise.all(periods.map(boardIds)),beforeDelete);
+  for(const op of periods)assert.deepEqual((await call(op)).rows[0].winners,['대국별명 (탈퇴한 플레이어)']);
+  await db.query('delete from auth.users where id=$1',[fresh]);
+  const persisted=await call('public-replay',null,null,newId);
+  assert.deepEqual(persisted.winnerNames,['대국별명 (탈퇴한 플레이어)',null,null,null,null]);
+  assert.equal(persisted.names[0],'플레이어 1');assert.equal(persisted.handId,newHand);
+  assert.equal(await one('select count(*)::int v from mighty_private.replay_entries where owner=$1',[fresh]),0);
+  const wkOnly=await finish(owner,700,{bookedAt:at});
+  const wkOnlyId=await publicId(wkOnly);
+  assert(!(await call('hall')).rows.some(r=>r.entryId===wkOnlyId));assert((await call('hall-weekly')).rows.some(r=>r.entryId===wkOnlyId));
+  assert.equal((await call('public-replay',null,null,wkOnlyId)).handId,wkOnly);
+  // No public access from last week's board after the rollover.
+  const pastHand=await finish(owner,100,{bookedAt:sunday}),pastId=await publicId(pastHand);
+  assert(!(await call('hall-weekly')).rows.some(r=>r.entryId===pastId));
+  assert.deepEqual(await call('public-replay',null,null,pastId),unavailable);
+  for(const role of ['anon','authenticated','service_role']){
+    await assert.rejects(()=>db.transaction(async tx=>{await tx.exec('set local role '+role);await tx.query('select * from mighty_private.hall_ranked_winners');}),e=>e.code==='42501');
+  }
+  assert.equal(await per(),10);
+
+  const pairs=async (goneBeforeFinish,alreadyGone=false)=>{
+    const a=uuid(),b=uuid(),id=uuid(),seats=[a,b,null,null,null]; const highest=60000;
+    for(const uid of [a,b])await db.query("insert into auth.users(id,email,email_confirmed_at) values($1::uuid,($1::uuid)::text||'@example.invalid',now())",[uid]);
+    if(alreadyGone)await db.query("delete from auth.users where id=$1",[b]);
+    const r={won:true,points:20,target:16,declarer:0,friend:1};
+    const s={names:['첫승자',alreadyGone?'예전비공개별명':'둘째승자','AI2','AI3','AI4'],bots:[false,!!goneBeforeFinish,true,true,true],round:{bid:{suit:'H',points:16},result:r},gameRecord:{format:1,complete:true,result:r,seats:['human','human','ai','ai','ai'].map(initial=>({initial}))}};
+    await db.query("insert into mighty_private.hands(id,room,host_id,seats,manifest,state) values($1,'PAIR01',$2,$3,repeat('a',64),$4)",[id,a,seats,JSON.stringify(s)]);
+    if(goneBeforeFinish)await db.query('delete from auth.users where id=$1',[b]);
+    for(const uid of (goneBeforeFinish||alreadyGone?[a]:[a,b]))await db.query("insert into mighty_private.chip_entries(kind,hand_id,user_id,delta,balance_after,booked_at) values('settlement',$1,$2,$3,1000,$4)",[id,uid,highest,at]);
+    await db.query('update mighty_private.hands set settled=true where id=$1',[id]);const publicId=await one('select mighty_private.replay_hall_id($1) v',[id]);
+    const result=(await call('hall')).rows.filter(r=>r.entryId===publicId);assert.equal(result.length,1);
+    const suffix=' (탈퇴한 플레이어)';
+    assert.deepEqual(result[0].winners,['첫승자',alreadyGone?'플레이어 2':goneBeforeFinish?'둘째승자'+suffix:'둘째승자']);
+    assert.deepEqual(result[0].winnerIsTopScorer,[true,!goneBeforeFinish&&!alreadyGone]);
+    if(!alreadyGone&&!goneBeforeFinish){await db.query('delete from auth.users where id=$1',[b]);assert.deepEqual((await call('public-replay',null,null,publicId)).winnerNames,['첫승자','둘째승자'+suffix,null,null,null]);}
+    assert.equal(await one('select count(*)::int v from mighty_private.hall_pending_departures where hand_id=$1',[id]),0);
+  };
+  await pairs(false);await pairs(true);await pairs(false,true);
+  console.log('PASS materialized top tens, migration parity, score thresholds, Monday buckets, separate private library, frozen match names, withdrawal and public replay');
+  }
 }finally{await db.close();}
